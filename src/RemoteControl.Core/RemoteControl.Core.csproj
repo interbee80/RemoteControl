@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>RemoteControl.Core</RootNamespace>
+    <AssemblyName>RemoteControl.Core</AssemblyName>
+    <!-- System.Drawing (GDI+ / BitBlt / JPEG-энкодер) входит в WindowsDesktop shared framework
+         и доступен только при включённом UseWindowsForms. Сторонних пакетов нет. -->
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+
+</Project>

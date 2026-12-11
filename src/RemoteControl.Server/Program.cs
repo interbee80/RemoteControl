@@ -1,0 +1,584 @@
+using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Protocol;
+using RemoteControl.Core.Util;
+using RemoteControl.Core.Win32;
+using RemoteControl.Server.Agent;
+using RemoteControl.Server.Install;
+using RemoteControl.Server.Service;
+
+namespace RemoteControl.Server;
+
+internal static class Program
+{
+    private static ServerHost? _host;
+    private static AgentSupervisor? _supervisor;
+
+    private static int Main(string[] args)
+    {
+        try
+        {
+            return Run(args);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Критическая ошибка: {ex}");
+            return 1;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
+        var options = CommandLine.Parse(args);
+
+        // Портируемый режим: каталог данных можно вынести из %ProgramData%
+        // (используется для отладки и установки без прав на системный каталог).
+        if (!string.IsNullOrEmpty(options.DataDirectory))
+        {
+            RcPaths.OverrideServerRoot(Path.GetFullPath(options.DataDirectory));
+        }
+
+        if (options.ShowHelp)
+        {
+            CommandLine.PrintHelp();
+            return 0;
+        }
+
+        switch (options.Mode)
+        {
+            case "install":
+            {
+                var installOptions = new InstallOptions
+                {
+                    Port = options.Port,
+                    DiscoveryPort = options.DiscoveryPort,
+                    DisableDiscovery = options.DisableDiscovery,
+                };
+                installOptions.HostNames.AddRange(options.HostNames);
+                installOptions.CreateKeyFor = options.KeyFor;
+                return Installer.Install(installOptions);
+            }
+
+            case "uninstall":
+                return Installer.Uninstall(options.Purge);
+
+            case "status":
+                Installer.Status();
+                return 0;
+
+            case "start":
+            {
+                var (ok, message) = ServiceInstaller.Start();
+                Console.WriteLine(message);
+                return ok ? 0 : 1;
+            }
+
+            case "stop":
+            {
+                var (ok, message) = ServiceInstaller.StopService();
+                Console.WriteLine(message);
+                return ok ? 0 : 1;
+            }
+
+            case "create-key":
+                return Installer.CreateKey(options.Name ?? "Оператор", options.Permissions, options.ServerHost,
+                    options.Output, options.Days, options.Comment);
+
+            case "create-user":
+                return Installer.CreateUser(options.Name ?? "operator", options.Permissions, options.Password);
+
+            case "revoke":
+                return Installer.RevokeCertificate(options.Name ?? string.Empty);
+
+            case "selftest":
+                ConfigureConsoleLogging();
+                return SelfTest.Run();
+
+            case "discover":
+                return RunDiscover(options);
+
+            case "agent":
+                return RunAgent(options);
+
+            case "console":
+            case "run":
+                return RunConsole(options);
+
+            default:
+                return RunService(options);
+        }
+    }
+
+    // ---------------------------------------------------------------- служба
+
+    private static int RunService(CommandLine options)
+    {
+        var ranAsService = RcWindowsService.TryRunAsService(
+            ServiceInstaller.DefaultServiceName,
+            RunServerAsync,
+            (eventType, _) => _supervisor?.Nudge());
+
+        if (ranAsService)
+        {
+            return 0;
+        }
+
+        Console.Error.WriteLine("Этот процесс не запущен как служба Windows.");
+        Console.Error.WriteLine("Установите службу: RemoteControl.Server.exe --install");
+        Console.Error.WriteLine("Или запустите в консоли для отладки: RemoteControl.Server.exe --console");
+        Console.Error.WriteLine();
+        CommandLine.PrintHelp();
+        return 2;
+    }
+
+    private static async Task RunServerAsync(CancellationToken cancellationToken)
+    {
+        var state = ServerState.Load(createIfMissing: true);
+
+        Log.Configure(RcPaths.ServerLogDirectory, "remotecontrol", state.Config.LogLevel,
+            echoToConsole: false, maxFileBytes: state.Config.MaxLogMegabytes * 1024L * 1024L);
+
+        Log.Info("════════════════════════════════════════════════════", category: "START");
+        Log.Info($"RemoteControl Server {ServerHost.Version}", category: "START");
+        Log.Info($"Процесс: {Environment.ProcessPath}", category: "START");
+        Log.Info($"Сеанс процесса: {System.Diagnostics.Process.GetCurrentProcess().SessionId}, " +
+                 $"пользователь: {SessionHelper.GetCurrentProcessUser()}", category: "START");
+        Log.Info($"Каталог данных: {RcPaths.ServerRoot}", category: "START");
+
+        if (state.InitialAdminPassword is not null)
+        {
+            Log.Warn($"Создана учётная запись admin с паролем: {state.InitialAdminPassword} — " +
+                     "смените его после первого входа.", category: "START");
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await using var host = new ServerHost(state);
+        _host = host;
+        _supervisor = GetSupervisor(host);
+
+        try
+        {
+            await host.RunAsync(linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _host = null;
+            _supervisor = null;
+            state.Dispose();
+            Log.Info("Служба RemoteControl остановлена.", category: "STOP");
+            Log.Shutdown();
+        }
+    }
+
+    private static AgentSupervisor? GetSupervisor(ServerHost host)
+    {
+        // AgentSupervisor создаётся внутри ServerHost; для уведомлений о смене сеанса
+        // используем отдельную ссылку через публичное свойство.
+        return host.AgentSupervisor;
+    }
+
+    // ---------------------------------------------------------------- поиск серверов в сети
+
+    /// <summary>Диагностическая команда: найти серверы RemoteControl в локальной сети.</summary>
+    private static int RunDiscover(CommandLine options)
+    {
+        ConfigureConsoleLogging();
+
+        var port = options.DiscoveryPort is > 0 and < 65536
+            ? options.DiscoveryPort
+            : Core.Discovery.DiscoveryProtocol.DefaultPort;
+
+        Console.WriteLine($"Поиск серверов RemoteControl: UDP-порт {port}, ожидание 3 с…");
+        Console.WriteLine($"Адреса рассылки: {string.Join(", ", Core.Discovery.DiscoveryScanner.GetBroadcastTargets())}");
+
+        var results = Core.Discovery.DiscoveryScanner.ScanAsync(new Core.Discovery.DiscoveryScanOptions
+        {
+            Port = port,
+            Timeout = TimeSpan.FromSeconds(3),
+            Attempts = 3,
+        }).GetAwaiter().GetResult();
+
+        if (results.Count == 0)
+        {
+            Console.WriteLine("Серверы не найдены. Проверьте, что служба запущена и разрешён UDP " +
+                              $"{port} (правило фаервола «RemoteControl Server (UDP discovery)»).");
+            return 1;
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"Найдено серверов: {results.Count}");
+        foreach (var result in results)
+        {
+            Console.WriteLine($"  «{result.DisplayName}» — {result.AddressText}");
+            Console.WriteLine($"      версия {result.Response.ServerVersion}, протокол {result.Response.ProtocolVersion}, " +
+                              $"агент: {(result.Response.AgentConnected ? "да" : "нет")}" +
+                              (result.Response.SecureDesktopAvailable ? " (SYSTEM)" : string.Empty));
+            Console.WriteLine($"      вход: {result.Capabilities}; ОС: {result.Response.OsVersion}; " +
+                              $"~{result.RoundtripMs:0} мс");
+        }
+
+        return 0;
+    }
+
+    // ---------------------------------------------------------------- консольный режим
+    private static int RunConsole(CommandLine options)
+    {
+        ConfigureConsoleLogging();
+
+        var state = ServerState.Load(createIfMissing: true);
+        if (options.Port is > 0 and < 65536)
+        {
+            state.Config.Port = options.Port;
+            state.Save();
+        }
+
+        if (options.DiscoveryPort is > 0 and < 65536)
+        {
+            state.Config.DiscoveryPort = options.DiscoveryPort;
+            state.Save();
+        }
+
+        if (options.DisableDiscovery)
+        {
+            state.Config.DiscoveryEnabled = false;
+            state.Save();
+        }
+
+        Log.Configure(RcPaths.ServerLogDirectory, "remotecontrol-console", state.Config.LogLevel,
+            echoToConsole: true);
+
+        Console.WriteLine($"RemoteControl Server {ServerHost.Version}");
+        Console.WriteLine($"Данные: {RcPaths.ServerRoot}");
+        Console.WriteLine($"Сертификат: {state.ServerCertificate.Thumbprint}");
+        Console.WriteLine(state.Config.DiscoveryEnabled
+            ? $"Обнаружение в сети: UDP {state.Config.DiscoveryPort}"
+            : "Обнаружение в сети: отключено");
+        if (state.InitialAdminPassword is not null)
+        {
+            Console.WriteLine($"Учётная запись admin, пароль: {state.InitialAdminPassword}");
+        }
+
+        Console.WriteLine("Сервер запускается. Ctrl+C — остановка.");
+        Console.WriteLine();
+
+        using var cts = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            Console.WriteLine("Остановка…");
+            cts.Cancel();
+        };
+
+        var host = new ServerHost(state);
+        try
+        {
+            host.RunAsync(cts.Token).GetAwaiter().GetResult();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Fatal($"Ошибка сервера: {ex}", category: "CONSOLE");
+            return 1;
+        }
+        finally
+        {
+            state.Dispose();
+            Log.Shutdown();
+        }
+    }
+
+    // ---------------------------------------------------------------- агент
+
+    private static int RunAgent(CommandLine options)
+    {
+        if (string.IsNullOrEmpty(options.PipeName))
+        {
+            Console.Error.WriteLine("Агент запускается службой: --agent --pipe <имя> --session <id>");
+            return 3;
+        }
+
+        ConfigureAgentLogging(options);
+
+        using var cts = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            cts.Cancel();
+        };
+
+        // Если родительская служба исчезла, агент должен завершиться.
+        if (options.ParentProcessId > 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    await Task.Delay(2000, cts.Token).ConfigureAwait(false);
+                    try
+                    {
+                        using var parent = System.Diagnostics.Process.GetProcessById(options.ParentProcessId);
+                        if (parent.HasExited)
+                        {
+                            throw new InvalidOperationException("родительский процесс завершён");
+                        }
+                    }
+                    catch (ArgumentException)
+                    {
+                        Log.Info("Родительская служба завершилась — агент останавливается.", nameof(Program));
+                        cts.Cancel();
+                        return;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        cts.Cancel();
+                        return;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    catch
+                    {
+                        // прочие ошибки игнорируем
+                    }
+                }
+            });
+        }
+
+        try
+        {
+            return AgentHost.RunAsync(options.PipeName, options.SessionId, cts.Token).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Fatal($"Агент аварийно завершился: {ex}", category: "AGENT");
+            return 4;
+        }
+        finally
+        {
+            Log.Shutdown();
+        }
+    }
+
+    private static void ConfigureConsoleLogging()
+        => Log.Configure(RcPaths.ServerLogDirectory, "remotecontrol-cli", LogLevel.Info, echoToConsole: true);
+
+    private static void ConfigureAgentLogging(CommandLine options)
+    {
+        // Агент — отдельный процесс: свой журнал, чтобы не мешать журналу службы.
+        var directory = RcPaths.ServerLogDirectory;
+        Log.Configure(directory, $"agent-session{options.SessionId}", LogLevel.Info, echoToConsole: false);
+        Log.Info($"Агент: сеанс {options.SessionId}, канал «{options.PipeName}», " +
+                 $"пользователь {SessionHelper.GetCurrentProcessUser()}", category: "AGENT");
+    }
+}
+
+/// <summary>Простой разбор аргументов командной строки.</summary>
+internal sealed class CommandLine
+{
+    public string Mode { get; private set; } = "service";
+    public bool ShowHelp { get; private set; }
+    public int Port { get; private set; }
+    public bool Purge { get; private set; }
+    public string? Name { get; private set; }
+    public string? Password { get; private set; }
+    public string? Output { get; private set; }
+    public string? Comment { get; private set; }
+    public string? ServerHost { get; private set; }
+    public string? KeyFor { get; private set; }
+    public string? DataDirectory { get; private set; }
+    public int DiscoveryPort { get; private set; }
+    public bool DisableDiscovery { get; private set; }
+    public string? PipeName { get; private set; }
+    public int SessionId { get; private set; } = -1;
+    public int ParentProcessId { get; private set; }
+    public int Days { get; private set; } = 730;
+    public Permissions Permissions { get; private set; } = Permissions.Operator;
+    public List<string> HostNames { get; } = [];
+
+    public static CommandLine Parse(string[] args)
+    {
+        var result = new CommandLine();
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            switch (arg.ToLowerInvariant())
+            {
+                case "--install":
+                    result.Mode = "install";
+                    break;
+                case "--uninstall":
+                    result.Mode = "uninstall";
+                    break;
+                case "--status":
+                    result.Mode = "status";
+                    break;
+                case "--start":
+                    result.Mode = "start";
+                    break;
+                case "--stop":
+                    result.Mode = "stop";
+                    break;
+                case "--console":
+                case "--run":
+                    result.Mode = "console";
+                    break;
+                case "--agent":
+                    result.Mode = "agent";
+                    break;
+                case "--selftest":
+                    result.Mode = "selftest";
+                    break;
+                case "--discover":
+                    result.Mode = "discover";
+                    break;
+                case "--create-key":
+                    result.Mode = "create-key";
+                    break;
+                case "--create-user":
+                    result.Mode = "create-user";
+                    break;
+                case "--revoke":
+                    result.Mode = "revoke";
+                    break;
+                case "--purge":
+                    result.Purge = true;
+                    break;
+                case "--help":
+                case "-h":
+                case "/?":
+                    result.ShowHelp = true;
+                    break;
+                case "--port":
+                    result.Port = ParseInt(Next(args, ref i), 0);
+                    break;
+                case "--session":
+                    result.SessionId = ParseInt(Next(args, ref i), -1);
+                    break;
+                case "--parent":
+                    result.ParentProcessId = ParseInt(Next(args, ref i), 0);
+                    break;
+                case "--days":
+                    result.Days = ParseInt(Next(args, ref i), 730);
+                    break;
+                case "--pipe":
+                    result.PipeName = Next(args, ref i);
+                    break;
+                case "--host":
+                    result.ServerHost = Next(args, ref i);
+                    break;
+                case "--hostname":
+                    var hostName = Next(args, ref i);
+                    if (hostName is not null)
+                    {
+                        result.HostNames.Add(hostName);
+                    }
+
+                    break;
+                case "--data-dir":
+                    result.DataDirectory = Next(args, ref i);
+                    break;
+                case "--discovery-port":
+                case "--udp-port":
+                    result.DiscoveryPort = ParseInt(Next(args, ref i), 0);
+                    break;
+                case "--no-discovery":
+                    result.DisableDiscovery = true;
+                    break;
+                case "--key-for":
+                    result.KeyFor = Next(args, ref i);
+                    break;
+                case "--out":
+                    result.Output = Next(args, ref i);
+                    break;
+                case "--comment":
+                    result.Comment = Next(args, ref i);
+                    break;
+                case "--password":
+                    result.Password = Next(args, ref i);
+                    break;
+                case "--permissions":
+                    result.Permissions = ParsePermissions(Next(args, ref i));
+                    break;
+                default:
+                    if (!arg.StartsWith('-') && result.Name is null)
+                    {
+                        result.Name = arg;
+                    }
+
+                    break;
+            }
+        }
+
+        return result;
+    }
+
+    private static string? Next(string[] args, ref int index)
+        => index + 1 < args.Length ? args[++index] : null;
+
+    private static int ParseInt(string? value, int fallback)
+        => int.TryParse(value, out var parsed) ? parsed : fallback;
+
+    private static Permissions ParsePermissions(string? value)
+    {
+        if (Enum.TryParse<Permissions>(value, ignoreCase: true, out var parsed))
+        {
+            return parsed;
+        }
+
+        return value?.ToLowerInvariant() switch
+        {
+            "view" or "observer" => Permissions.Observer,
+            "full" or "admin" => Permissions.Full,
+            _ => Permissions.Operator,
+        };
+    }
+
+    public static void PrintHelp()
+    {
+        Console.WriteLine("""
+            RemoteControl Server — служба удалённого управления Windows (TLS 1.3, сертификаты).
+
+            Установка и обслуживание:
+              --install [--port 7443] [--discovery-port 54320] [--hostname myhost]
+                        [--key-for "Имя оператора"] [--no-discovery]
+                  Копирует файлы в Program Files, выпускает корневой УЦ и сертификат сервера,
+                  создаёт службу от имени SYSTEM с автозапуском, открывает порты в фаерволе
+                  (TCP для подключений и UDP для поиска серверов в сети),
+                  при --key-for сразу создаёт файл-ключ.
+                  --no-discovery отключает ответы на UDP-поиск.
+              --uninstall [--purge]   Остановить и удалить службу (--purge — вместе с данными).
+              --start | --stop        Управление службой.
+              --status                Состояние службы, порт, сертификат, сеансы.
+
+            Поиск серверов в локальной сети:
+              --discovery-port <порт> Порт UDP-обнаружения (по умолчанию 54320).
+              --no-discovery          Не отвечать на широковещательные запросы клиентов.
+                  Клиент рассылает UDP-запрос на этот порт и показывает найденные серверы
+                  в окне «Поиск серверов в сети».
+
+            Учётные данные:
+              --create-key "Имя" [--permissions Operator|Full|Observer] [--host 10.0.0.5]
+                           [--days 730] [--out file.rckey] [--comment "..."]
+                  Выпустить файл-ключ .rckey (рекомендуемый способ входа).
+              --create-user логин [--password Пароль] [--permissions Full]
+                  Создать/обновить учётную запись для входа по паролю (резервный способ).
+              --revoke <отпечаток|file.rckey>
+                  Отозвать сертификат клиента.
+
+            Отладка:
+              --console [--data-dir C:\RC] [--port 7443] [--discovery-port 54320]
+                  Запустить сервер в консоли (без регистрации службы). --data-dir выносит
+                  каталог данных из %ProgramData% (портируемый режим).
+              --selftest              Проверить сертификаты, TLS, видео, устройства, звук и поиск.
+              --discover [--discovery-port 54320]
+                  Найти серверы RemoteControl в локальной сети (диагностика).
+
+            Агент запускается службой автоматически:
+              --agent --pipe <имя> --session <id> --parent <pid>
+            """);
+    }
+}

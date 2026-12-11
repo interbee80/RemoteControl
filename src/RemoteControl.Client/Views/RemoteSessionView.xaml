@@ -1,0 +1,111 @@
+<UserControl x:Class="RemoteControl.Client.Views.RemoteSessionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:RemoteControl.Client.Controls"
+             Background="#1B1D21">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Панель инструментов -->
+        <Border Grid.Row="0" Background="#23272E" BorderBrush="#33383F" BorderThickness="0,0,0,1" Padding="6">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="Подключить" Style="{StaticResource ToolButton}"
+                            Command="{Binding ConnectCommand}" />
+                    <Button Content="Отключить" Style="{StaticResource ToolButton}"
+                            Command="{Binding DisconnectCommand}" />
+                    <Border Width="1" Background="#3B424B" Margin="4,2,8,2" />
+
+                    <Button Content="Ctrl+Alt+Del" Style="{StaticResource ToolButton}"
+                            Command="{Binding CtrlAltDelCommand}"
+                            ToolTip="Отправить защищённую комбинацию (требует запуска агента от SYSTEM)" />
+                    <Button Content="Блокировать ПК" Style="{StaticResource ToolButton}"
+                            Command="{Binding LockWorkstationCommand}" />
+                    <ToggleButton x:Name="DeviceLockToggle" Content="Отключить мышь/клавиатуру"
+                                  Padding="8,4" Margin="0,0,4,0" FontSize="12"
+                                  Click="OnDeviceLockClick"
+                                  IsChecked="{Binding DeviceLocked, Mode=OneWay}"
+                                  ToolTip="Аппаратное отключение устройств ввода на удалённом ПК" />
+                    <Border Width="1" Background="#3B424B" Margin="4,2,8,2" />
+
+                    <TextBlock Text="Качество:" Margin="0,0,6,0" FontSize="12" />
+                    <ComboBox x:Name="QualitySelector" Width="150" FontSize="12" Margin="0,0,8,0"
+                              ItemsSource="{Binding Presets}" DisplayMemberPath="Title"
+                              SelectedValuePath="Id" SelectedValue="{Binding SelectedPreset, Mode=TwoWay}" />
+                    <TextBlock Text="JPEG" FontSize="12" Margin="0,0,4,0" />
+                    <Slider Width="90" Minimum="10" Maximum="95" IsSnapToTickEnabled="True"
+                            TickFrequency="5" Value="{Binding JpegQuality, Mode=TwoWay}" />
+                    <TextBlock Text="{Binding JpegQuality}" FontSize="12" Width="26" />
+                    <TextBlock Text="fps" FontSize="12" Margin="8,0,4,0" />
+                    <Slider Width="70" Minimum="1" Maximum="60" IsSnapToTickEnabled="True"
+                            TickFrequency="1" Value="{Binding MaxFps, Mode=TwoWay}" />
+                    <TextBlock Text="{Binding MaxFps}" FontSize="12" Width="26" />
+                    <Border Width="1" Background="#3B424B" Margin="4,2,8,2" />
+
+                    <CheckBox Content="Звук сервера" IsChecked="{Binding SystemAudio, Mode=TwoWay}"
+                              FontSize="12" Margin="0,0,8,0" />
+                    <CheckBox Content="Микрофон" IsChecked="{Binding MicrophoneToServer, Mode=TwoWay}"
+                              FontSize="12" Margin="0,0,8,0" />
+                    <CheckBox x:Name="CaptureKeysCheck" Content="Перехват клавиш" IsChecked="True"
+                              FontSize="12" Margin="0,0,8,0" Click="OnCaptureKeysChanged"
+                              ToolTip="Перехватывать Win, Alt+Tab и другие системные комбинации на сервер. Выход: Ctrl+Alt+Shift+Q" />
+                    <Border Width="1" Background="#3B424B" Margin="4,2,8,2" />
+
+                    <Button Content="Снимок" Style="{StaticResource ToolButton}"
+                            Command="{Binding ScreenshotCommand}" />
+                    <Button Content="Опорный кадр" Style="{StaticResource ToolButton}"
+                            Command="{Binding RequestKeyFrameCommand}" />
+                    <Button Content="Во весь экран (F11)" Style="{StaticResource ToolButton}"
+                            Click="OnToggleFullscreen" />
+                    <Button x:Name="FitButton" Content="Масштаб: вписать" Style="{StaticResource ToolButton}"
+                            Click="OnToggleFit" />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Удалённый экран -->
+        <Grid Grid.Row="1">
+            <controls:RemoteSurface x:Name="Surface" />
+            <Border x:Name="OverlayPanel" Background="#CC101214" CornerRadius="6" Padding="18"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Visibility="{Binding IsConnected, Converter={StaticResource InverseBoolToVisibility}}">
+                <StackPanel>
+                    <TextBlock Text="{Binding ConnectionStateText}" Style="{StaticResource Header}"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="{Binding ErrorText}" Foreground="#E05B5B" TextWrapping="Wrap"
+                               MaxWidth="460" Margin="0,0,0,10" />
+                    <TextBlock Text="Нажмите «Подключить»." Foreground="#9AA0A6" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Строка состояния -->
+        <Border Grid.Row="2" Background="#23272E" BorderBrush="#33383F" BorderThickness="0,1,0,0" Padding="8,4">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal">
+                    <TextBlock Text="{Binding Fps, StringFormat=FPS {0:0.0}}" FontSize="11" Foreground="#9AA0A6"
+                               Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding Kbps, StringFormat={}{0:0} кбит/с}" FontSize="11"
+                               Foreground="#9AA0A6" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding LatencyMs, StringFormat=Задержка {0} мс}" FontSize="11"
+                               Foreground="#9AA0A6" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding ControlStateText}" FontSize="11" Foreground="#9AA0A6"
+                               Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding ScreenInfo}" FontSize="11" Foreground="#9AA0A6" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{Binding NotificationText}" FontSize="11" Foreground="#C9CDD2"
+                           Margin="16,0" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" Text="{Binding DesktopInfo}" FontSize="11" Foreground="#9AA0A6" />
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

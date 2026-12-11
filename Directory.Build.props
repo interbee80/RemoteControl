@@ -1,0 +1,29 @@
+<Project>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- InvariantGlobalization намеренно НЕ включается: WPF требует реальных культур
+         (XmlLanguage.GetSpecificCulture), иначе падает создание окна. -->
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CA1416;NU1701</NoWarn>
+    <Version>1.0.0</Version>
+    <Product>RemoteControl</Product>
+    <Company>RemoteControl</Company>
+    <NeutralLanguage>ru-RU</NeutralLanguage>
+    <DebugType>portable</DebugType>
+    <ErrorReport>none</ErrorReport>
+    <RestorePackages>false</RestorePackages>
+  </PropertyGroup>
+
+</Project>

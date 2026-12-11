@@ -1,0 +1,17 @@
+# Нормализация переводов строк: в репозитории — LF, рабочие копии Windows — CRLF.
+* text=auto
+
+*.cs       text diff=csharp
+*.xaml     text
+*.csproj   text
+*.props    text
+*.sln      text eol=crlf
+*.ps1      text eol=crlf
+*.cmd      text eol=crlf
+*.bat      text eol=crlf
+*.md       text
+*.json     text
+*.yml      text
+*.config   text
+*.manifest text
+*.gitignore text

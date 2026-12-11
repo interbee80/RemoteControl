@@ -1,0 +1,72 @@
+<Window x:Class="RemoteControl.Client.Views.DiscoveryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Поиск серверов в локальной сети" Width="660" Height="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Style="{StaticResource Header}"
+                   Text="Поиск серверов RemoteControl в локальной сети" />
+
+        <StackPanel Grid.Row="1">
+            <TextBlock Style="{StaticResource Caption}"
+                       Text="Клиент рассылает UDP-запрос на порт обнаружения. Сервер отвечает сведениями о себе: имя, адрес подключения, версия и доступные способы входа." />
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
+                <TextBlock Text="Порт поиска:" Margin="0,0,6,0" />
+                <TextBox x:Name="PortBox" Width="70" Margin="0,0,14,0" Text="54320" />
+                <TextBlock Text="Ожидание ответов, с:" Margin="0,0,6,0" />
+                <Slider x:Name="TimeoutSlider" Width="140" Minimum="1" Maximum="10" TickFrequency="0.5"
+                        IsSnapToTickEnabled="True" Value="2.5" VerticalAlignment="Center" />
+                <TextBlock x:Name="TimeoutValue" Width="34" Text="2.5" Margin="6,0,14,0" />
+                <Button x:Name="ScanButton" Content="Искать" Width="110"
+                        Style="{StaticResource PrimaryButton}" Click="OnScan" />
+                <Button x:Name="CancelScanButton" Content="Прервать" Width="90" IsEnabled="False"
+                        Click="OnCancelScan" />
+            </StackPanel>
+        </StackPanel>
+
+        <ListBox Grid.Row="2" x:Name="ServerList" SelectionMode="Extended"
+                 MouseDoubleClick="OnServerDoubleClick">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding AddressText}" Foreground="#9AA0A6" FontSize="11" />
+                            <TextBlock Text="{Binding ServerVersion, StringFormat=версия {0}}"
+                                       Foreground="#9AA0A6" FontSize="11" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right">
+                            <TextBlock Text="{Binding Capabilities}" FontSize="11" Foreground="#C9CDD2"
+                                       HorizontalAlignment="Right" />
+                            <TextBlock Text="{Binding RoundtripMs, StringFormat={}{0:0} мс}" FontSize="11"
+                                       Foreground="#9AA0A6" HorizontalAlignment="Right" />
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+
+        <TextBlock Grid.Row="3" x:Name="StatusText" Margin="0,8,0,8" Foreground="#9AA0A6"
+                   TextWrapping="Wrap" Text="Нажмите «Искать», чтобы найти серверы в вашей сети." />
+
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
+            <CheckBox x:Name="ConnectSingleCheck" Content="Подключиться сразу, если найден один сервер"
+                      VerticalAlignment="Center" Margin="0,0,16,0" />
+            <Button Content="Создать сеансы" Width="140" Style="{StaticResource PrimaryButton}"
+                    Click="OnAccept" IsDefault="True" />
+            <Button Content="Закрыть" Width="90" Click="OnClose" IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</Window>
