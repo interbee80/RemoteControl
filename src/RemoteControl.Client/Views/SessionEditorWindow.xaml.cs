@@ -11,23 +11,19 @@ namespace RemoteControl.Client.Views;
 public partial class SessionEditorWindow : Window
 {
     private readonly SessionProfile _profile;
-    private readonly List<KeyEntry> _keys;
-    private readonly ClientKeyStore _keyStore = new();
     private bool _loading;
 
-    public SessionEditorWindow(SessionProfile profile, List<KeyEntry> keys, bool isNew)
+    public SessionEditorWindow(SessionProfile profile, bool isNew)
     {
         InitializeComponent();
         WindowChrome.UseDarkTitleBar(this);
         _profile = profile;
-        _keys = keys;
         DataContext = profile;
 
         HeaderText.Text = isNew ? "Новый сеанс" : "Параметры сеанса";
         Title = isNew ? "Новый сеанс" : $"Сеанс: {profile.Name}";
 
         _loading = true;
-        KeyCombo.ItemsSource = _keys.ToList();
         SelectAuthMode(profile.AuthMode);
         SelectQuality(profile.QualityPreset);
         QualitySlider.Value = profile.JpegQuality;
@@ -68,10 +64,16 @@ public partial class SessionEditorWindow : Window
 
     private void UpdatePanels()
     {
-        var mode = (AuthModeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "keyfile";
-        KeyPanel.Visibility = mode == "keyfile" ? Visibility.Visible : Visibility.Collapsed;
-        PasswordPanel.Visibility = mode == "password" ? Visibility.Visible : Visibility.Collapsed;
+        var mode = (AuthModeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? AuthModes.ServerPassword;
+        KeyPanel.Visibility = mode == AuthModes.KeyFile ? Visibility.Visible : Visibility.Collapsed;
+        AccountPanel.Visibility = mode == AuthModes.WindowsAccount ? Visibility.Visible : Visibility.Collapsed;
+        PasswordPanel.Visibility = mode == AuthModes.KeyFile ? Visibility.Collapsed : Visibility.Visible;
         _profile.AuthMode = mode;
+
+        if (mode == AuthModes.WindowsAccount && string.IsNullOrWhiteSpace(_profile.UserName))
+        {
+            _profile.UserName = Environment.UserName;
+        }
     }
 
     private void OnAuthModeChanged(object sender, SelectionChangedEventArgs e)
@@ -140,12 +142,12 @@ public partial class SessionEditorWindow : Window
         SelectQuality(QualityPresets.Custom);
     }
 
-    private void OnImportKey(object sender, RoutedEventArgs e)
+    private void OnPickKeyFile(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = "Файл-ключ RemoteControl",
-            Filter = "Файл-ключ (*.rckey)|*.rckey|Все файлы (*.*)|*.*",
+            Filter = "Все файлы (*.*)|*.*",
             CheckFileExists = true,
         };
 
@@ -154,44 +156,17 @@ public partial class SessionEditorWindow : Window
             return;
         }
 
-        var password = PasswordPromptWindow.Ask("Пароль файла-ключа",
-            "Введите пароль файла-ключа (если пароль не задан — оставьте пустым).");
-        if (password is null)
+        var length = new System.IO.FileInfo(dialog.FileName).Length;
+        if (length is < 32 or > 256)
         {
+            MessageBox.Show(
+                $"Размер файла-ключа должен быть от 32 до 256 байт (выбран файл {length} байт).",
+                "RemoteControl", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        var entry = _keyStore.Import(dialog.FileName, password, rememberPassword: true, out var error);
-        if (entry is null)
-        {
-            MessageBox.Show("Не удалось импортировать ключ:\n\n" + error, "RemoteControl",
-                MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
-        }
-
-        _keys.Clear();
-        _keys.AddRange(_keyStore.List());
-        KeyCombo.ItemsSource = null;
-        KeyCombo.ItemsSource = _keys.ToList();
-        _profile.KeyId = entry.KeyId;
-
-        if (!string.IsNullOrEmpty(entry.ServerHost))
-        {
-            _profile.Host = entry.ServerHost;
-            HostTextBoxRefresh();
-        }
-
-        if (entry.ServerPort > 0)
-        {
-            _profile.Port = entry.ServerPort;
-            HostTextBoxRefresh();
-        }
-
-        if (string.IsNullOrWhiteSpace(_profile.Name) || _profile.Name == "Новый сеанс")
-        {
-            _profile.Name = entry.DisplayName;
-            HostTextBoxRefresh();
-        }
+        _profile.KeyFilePath = dialog.FileName;
+        HostTextBoxRefresh();
     }
 
     /// <summary>Перечитать значения из модели в поля (после программного изменения).</summary>
@@ -221,17 +196,24 @@ public partial class SessionEditorWindow : Window
             return;
         }
 
-        if (_profile.AuthMode == AuthModes.KeyFile && string.IsNullOrEmpty(_profile.KeyId))
+        if (_profile.AuthMode == AuthModes.KeyFile &&
+            (string.IsNullOrWhiteSpace(_profile.KeyFilePath) || !System.IO.File.Exists(_profile.KeyFilePath)))
         {
-            var answer = MessageBox.Show(
-                "Файл-ключ не выбран. Использовать вход по паролю?",
-                "RemoteControl", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer != MessageBoxResult.Yes)
-            {
-                return;
-            }
+            MessageBox.Show(
+                "Для входа по файлу-ключу выберите файл, который выдал администратор сервера.",
+                "RemoteControl", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
 
-            _profile.AuthMode = AuthModes.Password;
+        if (_profile.AuthMode == AuthModes.WindowsAccount && string.IsNullOrWhiteSpace(_profile.UserName))
+        {
+            MessageBox.Show("Укажите логин учётной записи администратора сервера.", "RemoteControl");
+            return;
+        }
+
+        if (!SavePasswordCheck.IsChecked.GetValueOrDefault())
+        {
+            _profile.ProtectedPassword = null;
         }
 
         DialogResult = true;

@@ -1,40 +1,35 @@
-using System.Security.Cryptography.X509Certificates;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol;
 using RemoteControl.Core.Util;
 
 namespace RemoteControl.Core.Security;
 
-/// <summary>Учётная запись для входа по паролю (резервный/сервисный способ).</summary>
-public sealed class UserRecord
-{
-    public string UserName { get; set; } = string.Empty;
-    public string PasswordHash { get; set; } = string.Empty;
-    public Permissions Permissions { get; set; } = Permissions.Operator;
-    public bool Enabled { get; set; } = true;
-    public string? Comment { get; set; }
-    public string CreatedUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string? LastLoginUtc { get; set; }
-    public string? LastLoginAddress { get; set; }
-}
-
-/// <summary>Политика аутентификации и список учётных записей сервера.</summary>
+/// <summary>
+/// Политика аутентификации сервера. Три способа входа, ни один не требует сертификатов
+/// и выдачи чего-либо через УЦ:
+/// <list type="bullet">
+///   <item>пароль сервера — задаётся установщиком (или генерируется им);</item>
+///   <item>файл-ключ — произвольные байты 32…256, копия файла лежит в каталоге keys сервера;</item>
+///   <item>учётная запись Windows на сервере, входящая в группу «Администраторы».</item>
+/// </list>
+/// Все способы дают права не выше <see cref="MaxPermissions"/>.
+/// </summary>
 public sealed class AuthPolicy
 {
-    public bool AllowPasswordAuth { get; set; } = true;
-    public bool AllowKeyFileAuth { get; set; } = true;
+    /// <summary>Вход по паролю сервера разрешён (и пароль задан).</summary>
+    public bool AllowServerPassword { get; set; } = true;
 
-    /// <summary>Требовать клиентский сертификат даже при входе по паролю (двухфакторный режим).</summary>
-    public bool RequireCertificate { get; set; }
+    /// <summary>Вход по файлу-ключу разрешён.</summary>
+    public bool AllowKeyFile { get; set; } = true;
 
-    /// <summary>Предел прав, которые сервер может выдать (потолок политики).</summary>
+    /// <summary>Вход по учётной записи Windows сервера разрешён.</summary>
+    public bool AllowWindowsAccount { get; set; } = true;
+
+    /// <summary>PBKDF2-хеш пароля сервера. Пусто — пароль не задан.</summary>
+    public string ServerPasswordHash { get; set; } = string.Empty;
+
+    /// <summary>Потолок прав, которые сервер выдаёт при любом способе входа.</summary>
     public Permissions MaxPermissions { get; set; } = Permissions.Full;
-
-    /// <summary>Список отозванных отпечатков клиентских сертификатов (hex).</summary>
-    public List<string> RevokedThumbprints { get; set; } = [];
-
-    /// <summary>Белый список идентификаторов клиентов; пусто — разрешены все, выпущенные нашим УЦ.</summary>
-    public List<string> AllowedClientIds { get; set; } = [];
 
     public int MaxFailedAttempts { get; set; } = 6;
     public int LockoutMinutes { get; set; } = 5;
@@ -45,19 +40,26 @@ public sealed class AuthPolicy
     /// <summary>Максимум одновременных подключений (0 — без ограничения).</summary>
     public int MaxConnections { get; set; } = 8;
 
-    public List<UserRecord> Users { get; set; } = [];
+    /// <summary>
+    /// Заполняется только при первичном создании политики, чтобы показать пароль один раз.
+    /// В файл не сохраняется.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? InitialPassword { get; set; }
+
+    public bool HasServerPassword => !string.IsNullOrEmpty(ServerPasswordHash);
 
     private readonly Dictionary<string, FailureState> _failures = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly KeyFileStore _keyFiles = new(RcPaths.ServerKeysDirectory);
+
+    public KeyFileStore KeyFiles => _keyFiles;
 
     public enum ResultKind
     {
         Success,
         BadCredentials,
-        CertificateRequired,
-        CertificateRejected,
-        Revoked,
         NotAllowed,
-        Disabled,
         LockedOut,
         TooManyConnections,
         PolicyDisabled,
@@ -71,8 +73,10 @@ public sealed class AuthPolicy
         public string ClientId { get; init; } = string.Empty;
         public string DisplayName { get; init; } = string.Empty;
         public Permissions Permissions { get; init; }
-        public bool ViaCertificate { get; init; }
-        public string? CertificateThumbprint { get; init; }
+
+        /// <summary>Человекочитаемый способ входа — для журнала и интерфейса.</summary>
+        public string AuthMethod { get; init; } = string.Empty;
+
         public bool Success => Kind == ResultKind.Success;
     }
 
@@ -82,11 +86,33 @@ public sealed class AuthPolicy
         public DateTime? LockedUntilUtc;
     }
 
+    /// <summary>Способы входа, которые сейчас разрешены политикой.</summary>
+    public List<string> EnabledAuthModes()
+    {
+        var modes = new List<string>(3);
+        if (AllowServerPassword && HasServerPassword)
+        {
+            modes.Add(AuthModes.ServerPassword);
+        }
+
+        if (AllowKeyFile)
+        {
+            modes.Add(AuthModes.KeyFile);
+        }
+
+        if (AllowWindowsAccount)
+        {
+            modes.Add(AuthModes.WindowsAccount);
+        }
+
+        return modes;
+    }
+
     /// <summary>
-    /// Проверка подключения. <paramref name="clientCertificate"/> — сертификат, предъявленный в TLS
-    /// (уже проверен на доверие к УЦ вызывающей стороной).
+    /// Проверка подключения. <paramref name="clientAddress"/> нужен для ограничения
+    /// перебора: блокировка ведётся по паре «источник + способ входа».
     /// </summary>
-    public Result Authenticate(ClientHelloDto hello, X509Certificate2? clientCertificate, int activeConnections)
+    public Result Authenticate(ClientHelloDto hello, int activeConnections, string clientAddress = "")
     {
         if (hello.ProtocolVersion != RcJson.ProtocolVersion)
         {
@@ -99,53 +125,149 @@ public sealed class AuthPolicy
 
         if (MaxConnections > 0 && activeConnections > MaxConnections)
         {
-            return new Result { Kind = ResultKind.TooManyConnections, Error = $"Достигнут предел подключений ({MaxConnections})." };
+            return new Result
+            {
+                Kind = ResultKind.TooManyConnections,
+                Error = $"Достигнут предел подключений ({MaxConnections}).",
+            };
         }
 
-        var mode = hello.AuthMode ?? AuthModes.KeyFile;
-        if (string.Equals(mode, AuthModes.Password, StringComparison.OrdinalIgnoreCase))
+        var mode = (hello.AuthMode ?? AuthModes.ServerPassword).Trim().ToLowerInvariant();
+        return mode switch
         {
-            return AuthenticateByPassword(hello, clientCertificate);
-        }
-
-        return AuthenticateByCertificate(hello, clientCertificate);
+            AuthModes.ServerPassword => AuthenticateServerPassword(hello, clientAddress),
+            AuthModes.KeyFile => AuthenticateKeyFile(hello, clientAddress),
+            AuthModes.WindowsAccount => AuthenticateWindowsAccount(hello, clientAddress),
+            _ => new Result
+            {
+                Kind = ResultKind.PolicyDisabled,
+                Error = $"Неизвестный способ входа «{hello.AuthMode}».",
+            },
+        };
     }
 
-    private Result AuthenticateByCertificate(ClientHelloDto hello, X509Certificate2? clientCertificate)
+    // ------------------------------------------------------------- способы входа
+
+    private Result AuthenticateServerPassword(ClientHelloDto hello, string clientAddress)
     {
-        if (!AllowKeyFileAuth)
+        if (!AllowServerPassword || !HasServerPassword)
+        {
+            return new Result
+            {
+                Kind = ResultKind.PolicyDisabled,
+                Error = "Вход по паролю сервера запрещён или пароль не задан.",
+            };
+        }
+
+        if (string.IsNullOrEmpty(hello.Password))
+        {
+            return new Result { Kind = ResultKind.BadCredentials, Error = "Не указан пароль сервера." };
+        }
+
+        var lockKey = "password|" + clientAddress;
+        if (IsLockedOut(lockKey, out var lockedResult))
+        {
+            return lockedResult;
+        }
+
+        if (!PasswordHasher.Verify(hello.Password, ServerPasswordHash))
+        {
+            RegisterFailure(lockKey);
+            Log.Warn($"Неудачный вход по паролю сервера с {clientAddress}", nameof(AuthPolicy));
+            return new Result { Kind = ResultKind.BadCredentials, Error = "Неверный пароль сервера." };
+        }
+
+        ResetFailures(lockKey);
+        return Success(hello, "password", "по паролю сервера");
+    }
+
+    private Result AuthenticateKeyFile(ClientHelloDto hello, string clientAddress)
+    {
+        if (!AllowKeyFile)
         {
             return new Result { Kind = ResultKind.PolicyDisabled, Error = "Вход по файлу-ключу запрещён политикой сервера." };
         }
 
-        if (clientCertificate is null)
+        if (string.IsNullOrEmpty(hello.KeyFileBytesBase64))
         {
-            return new Result { Kind = ResultKind.CertificateRequired, Error = "Клиент не предъявил сертификат." };
+            return new Result { Kind = ResultKind.BadCredentials, Error = "Клиент не передал файл-ключ." };
         }
 
-        var thumbprint = CertificateFactory.Thumbprint(clientCertificate);
-        if (IsRevoked(thumbprint))
+        byte[] bytes;
+        try
         {
-            Log.Warn($"Отклонён отозванный сертификат {thumbprint}", nameof(AuthPolicy));
-            return new Result { Kind = ResultKind.Revoked, Error = "Сертификат отозван администратором сервера." };
+            bytes = Convert.FromBase64String(hello.KeyFileBytesBase64);
+        }
+        catch (FormatException)
+        {
+            return new Result { Kind = ResultKind.BadCredentials, Error = "Файл-ключ передан в неверном виде." };
         }
 
-        var clientId = CertificateFactory.ReadClientId(clientCertificate) ?? hello.ClientId ?? string.Empty;
-        if (AllowedClientIds.Count > 0 && !AllowedClientIds.Contains(clientId, StringComparer.OrdinalIgnoreCase))
+        var lockKey = "keyfile|" + clientAddress;
+        if (IsLockedOut(lockKey, out var lockedResult))
         {
-            return new Result { Kind = ResultKind.NotAllowed, Error = $"Клиент «{clientId}» отсутствует в списке разрешённых." };
+            return lockedResult;
         }
 
-        var permissions = CertificateFactory.ReadPermissions(clientCertificate);
+        if (!_keyFiles.TryMatch(bytes, out var fileName))
+        {
+            RegisterFailure(lockKey);
+            Log.Warn($"Неудачный вход по файлу-ключу с {clientAddress}", nameof(AuthPolicy));
+            return new Result { Kind = ResultKind.BadCredentials, Error = "Файл-ключ не найден на сервере." };
+        }
+
+        ResetFailures(lockKey);
+        return Success(hello, "key:" + fileName, $"по файлу-ключу «{fileName}»");
+    }
+
+    private Result AuthenticateWindowsAccount(ClientHelloDto hello, string clientAddress)
+    {
+        if (!AllowWindowsAccount)
+        {
+            return new Result
+            {
+                Kind = ResultKind.PolicyDisabled,
+                Error = "Вход по учётной записи Windows запрещён политикой сервера.",
+            };
+        }
+
+        var userName = hello.UserName?.Trim() ?? string.Empty;
+        if (userName.Length == 0 || string.IsNullOrEmpty(hello.Password))
+        {
+            return new Result { Kind = ResultKind.BadCredentials, Error = "Не указан логин или пароль учётной записи." };
+        }
+
+        var lockKey = "windows|" + clientAddress;
+        if (IsLockedOut(lockKey, out var lockedResult))
+        {
+            return lockedResult;
+        }
+
+        if (!WindowsAccountAuth.TryAuthenticateAdmin(userName, hello.Password, out var displayName, out var error))
+        {
+            RegisterFailure(lockKey);
+            Log.Warn($"Неудачный вход по учётной записи «{userName}» с {clientAddress}: {error}", nameof(AuthPolicy));
+            return new Result { Kind = ResultKind.BadCredentials, Error = error };
+        }
+
+        ResetFailures(lockKey);
+        var result = Success(hello, "windows:" + displayName, $"по учётной записи ПК {displayName}");
+        return new Result
+        {
+            Kind = result.Kind,
+            ClientId = result.ClientId,
+            DisplayName = displayName,
+            Permissions = result.Permissions,
+            AuthMethod = result.AuthMethod,
+        };
+    }
+
+    private Result Success(ClientHelloDto hello, string clientId, string authMethod)
+    {
+        var permissions = MaxPermissions;
         if (permissions == Permissions.None)
         {
-            permissions = Permissions.Operator;
-        }
-
-        permissions &= MaxPermissions;
-        if (permissions == Permissions.None)
-        {
-            return new Result { Kind = ResultKind.NotAllowed, Error = "Сертификату не выдано ни одного права." };
+            return new Result { Kind = ResultKind.NotAllowed, Error = "Политика не выдаёт ни одного права." };
         }
 
         return new Result
@@ -154,145 +276,80 @@ public sealed class AuthPolicy
             ClientId = clientId,
             DisplayName = string.IsNullOrWhiteSpace(hello.ClientName) ? clientId : hello.ClientName,
             Permissions = permissions,
-            ViaCertificate = true,
-            CertificateThumbprint = thumbprint,
+            AuthMethod = authMethod,
         };
     }
 
-    private Result AuthenticateByPassword(ClientHelloDto hello, X509Certificate2? clientCertificate)
+    // ------------------------------------------------------------- ограничение перебора
+
+    private bool IsLockedOut(string lockKey, out Result result)
     {
-        if (!AllowPasswordAuth)
+        result = null!;
+        lock (_failures)
         {
-            return new Result { Kind = ResultKind.PolicyDisabled, Error = "Вход по паролю запрещён. Используйте файл-ключ." };
-        }
+            if (!_failures.TryGetValue(lockKey, out var state) ||
+                state.LockedUntilUtc is not { } until ||
+                until <= DateTime.UtcNow)
+            {
+                return false;
+            }
 
-        if (RequireCertificate && clientCertificate is null)
-        {
-            return new Result { Kind = ResultKind.CertificateRequired, Error = "Политика требует клиентский сертификат." };
-        }
-
-        var userName = hello.UserName?.Trim() ?? string.Empty;
-        if (userName.Length == 0 || string.IsNullOrEmpty(hello.Password))
-        {
-            return new Result { Kind = ResultKind.BadCredentials, Error = "Не указан логин или пароль." };
-        }
-
-        var state = GetFailureState(userName);
-        if (state.LockedUntilUtc is { } until && until > DateTime.UtcNow)
-        {
             var left = (int)Math.Ceiling((until - DateTime.UtcNow).TotalSeconds);
-            return new Result
+            result = new Result
             {
                 Kind = ResultKind.LockedOut,
                 Error = $"Слишком много неудачных попыток. Повторите через {left} с.",
             };
-        }
-
-        var user = Users.FirstOrDefault(u => string.Equals(u.UserName, userName, StringComparison.OrdinalIgnoreCase));
-        if (user is null || !PasswordHasher.Verify(hello.Password, user.PasswordHash))
-        {
-            RegisterFailure(userName, state);
-            Log.Warn($"Неудачный вход по паролю: «{userName}»", nameof(AuthPolicy));
-            return new Result { Kind = ResultKind.BadCredentials, Error = "Неверный логин или пароль." };
-        }
-
-        if (!user.Enabled)
-        {
-            return new Result { Kind = ResultKind.Disabled, Error = "Учётная запись отключена." };
-        }
-
-        var permissions = user.Permissions & MaxPermissions;
-        if (permissions == Permissions.None)
-        {
-            return new Result { Kind = ResultKind.NotAllowed, Error = "Учётной записи не выдано ни одного права." };
-        }
-
-        ResetFailures(userName);
-        user.LastLoginUtc = DateTime.UtcNow.ToString("O");
-
-        return new Result
-        {
-            Kind = ResultKind.Success,
-            ClientId = "user:" + user.UserName,
-            DisplayName = string.IsNullOrWhiteSpace(hello.ClientName) ? user.UserName : hello.ClientName,
-            Permissions = permissions,
-            ViaCertificate = false,
-            CertificateThumbprint = clientCertificate is null ? null : CertificateFactory.Thumbprint(clientCertificate),
-        };
-    }
-
-    public bool IsRevoked(string? thumbprint)
-        => RevokedThumbprints.Any(t => CertificateFactory.ThumbprintEquals(t, thumbprint));
-
-    public void Revoke(string thumbprint, bool revoke = true)
-    {
-        var existing = RevokedThumbprints.FirstOrDefault(t => CertificateFactory.ThumbprintEquals(t, thumbprint));
-        if (revoke)
-        {
-            if (existing is null)
-            {
-                RevokedThumbprints.Add(thumbprint.ToUpperInvariant());
-            }
-        }
-        else if (existing is not null)
-        {
-            RevokedThumbprints.Remove(existing);
+            return true;
         }
     }
 
-    private FailureState GetFailureState(string userName)
+    private void RegisterFailure(string lockKey)
     {
         lock (_failures)
         {
-            if (!_failures.TryGetValue(userName, out var state))
+            if (!_failures.TryGetValue(lockKey, out var state))
             {
                 state = new FailureState();
-                _failures[userName] = state;
+                _failures[lockKey] = state;
             }
 
-            return state;
-        }
-    }
-
-    private void RegisterFailure(string userName, FailureState state)
-    {
-        lock (_failures)
-        {
             state.Count++;
             if (MaxFailedAttempts > 0 && state.Count >= MaxFailedAttempts)
             {
                 state.LockedUntilUtc = DateTime.UtcNow.AddMinutes(Math.Max(1, LockoutMinutes));
                 state.Count = 0;
-                Log.Warn($"Учётная запись «{userName}» временно заблокирована на {LockoutMinutes} мин.",
-                    nameof(AuthPolicy));
+                Log.Warn($"Вход с «{lockKey}» временно заблокирован на {LockoutMinutes} мин.", nameof(AuthPolicy));
             }
         }
     }
 
-    private void ResetFailures(string userName)
+    private void ResetFailures(string lockKey)
     {
         lock (_failures)
         {
-            _failures.Remove(userName);
+            _failures.Remove(lockKey);
         }
     }
 
-    public static AuthPolicy CreateDefault()
+    /// <summary>
+    /// Политика по умолчанию: пароль задан (или сгенерирован), файл-ключ и учётная запись
+    /// Windows разрешены. Сгенерированный пароль доступен через <see cref="InitialPassword"/>.
+    /// </summary>
+    public static AuthPolicy CreateDefault(string? password = null)
     {
         var policy = new AuthPolicy();
-        var password = PasswordHasher.Generate(24);
-        policy.Users.Add(new UserRecord
-        {
-            UserName = "admin",
-            PasswordHash = PasswordHasher.Hash(password),
-            Permissions = Permissions.Full,
-            Comment = "Создано автоматически при установке. Смените пароль!",
-        });
-        policy.InitialAdminPassword = password;
+        var effective = string.IsNullOrWhiteSpace(password) ? PasswordHasher.Generate(20) : password;
+        policy.ServerPasswordHash = PasswordHasher.Hash(effective);
+        policy.InitialPassword = string.IsNullOrWhiteSpace(password) ? effective : null;
         return policy;
     }
 
-    /// <summary>Заполняется только при первичном создании политики — чтобы показать пароль один раз.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string? InitialAdminPassword { get; set; }
+    /// <summary>Задать (или сменить) пароль сервера.</summary>
+    public void SetServerPassword(string password)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(password);
+        ServerPasswordHash = PasswordHasher.Hash(password);
+        AllowServerPassword = true;
+    }
 }

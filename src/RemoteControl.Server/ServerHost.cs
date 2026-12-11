@@ -60,10 +60,8 @@ public sealed class ServerHost : IAsyncDisposable
         _listener = new RcServerListener(new RcServerListenerOptions
         {
             ServerCertificate = state.ServerCertificate,
-            CaCertificate = state.CaCertificate,
             BindAddress = address,
             Port = state.Config.Port,
-            RequireClientCertificate = state.Config.RequireClientCertificate,
             TotalConnectionLimit = state.Config.MaxSessions,
             MaxPendingConnections = Math.Max(8, state.Config.MaxSessions * 2),
         })
@@ -149,9 +147,7 @@ public sealed class ServerHost : IAsyncDisposable
         ServerVersion = Version,
         ProtocolVersion = RcJson.ProtocolVersion,
         OsVersion = Environment.OSVersion.VersionString,
-        KeyFileAuthAllowed = _state.Auth.AllowKeyFileAuth,
-        PasswordAuthAllowed = _state.Auth.AllowPasswordAuth,
-        CertificateRequired = _state.Config.RequireClientCertificate,
+        AllowedAuthModes = _state.Auth.EnabledAuthModes(),
         AgentConnected = _agent.Link.IsConnected,
         SecureDesktopAvailable = _agent.Link.AgentIsSystem,
         RemoteSessionId = _agent.Link.AgentSessionId,
@@ -256,7 +252,7 @@ public sealed class ServerHost : IAsyncDisposable
         }
 
         var active = SessionCount;
-        var auth = _state.Auth.Authenticate(hello, incoming.ClientCertificate, active);
+        var auth = _state.Auth.Authenticate(hello, active, incoming.RemoteAddress);
 
         if (!auth.Success)
         {
@@ -267,7 +263,7 @@ public sealed class ServerHost : IAsyncDisposable
                 ErrorText = auth.Error,
                 ServerName = _state.Config.ServerName,
                 ServerVersion = Version,
-                PasswordAuthAllowed = _state.Auth.AllowPasswordAuth,
+                AllowedAuthModes = _state.Auth.EnabledAuthModes(),
             };
 
             Log.Warn($"{incoming.Describe()}: отказ в подключении — {auth.Kind}: {auth.Error}", nameof(ServerHost));
@@ -284,8 +280,8 @@ public sealed class ServerHost : IAsyncDisposable
             return;
         }
 
-        Log.Info($"Подключён администратор «{auth.DisplayName}» ({auth.ClientId}) с {incoming.Describe()}: " +
-                 $"права {auth.Permissions}, {(auth.ViaCertificate ? "по сертификату" : "по паролю")}",
+        Log.Info($"Подключён клиент «{auth.DisplayName}» ({auth.ClientId}) с {incoming.Describe()}: " +
+                 $"права {auth.Permissions}, вход {auth.AuthMethod}",
             nameof(ServerHost));
 
         var wireId = Interlocked.Increment(ref _wireCounter);
@@ -349,7 +345,6 @@ public sealed class ServerHost : IAsyncDisposable
             ServerVersion = Version,
             ServerId = Environment.MachineName,
             SessionId = session.SessionId,
-            ServerCertThumbprint = _state.ServerCertificate.Thumbprint ?? string.Empty,
             Permissions = session.Permissions,
             RemoteSessionId = _agent.Link.AgentSessionId,
             ConsoleUser = SessionHelper.QueryString(_agent.Link.AgentSessionId, Win32Types.WTSUserName),
@@ -359,7 +354,7 @@ public sealed class ServerHost : IAsyncDisposable
             Quality = session.Quality,
             Audio = session.Audio,
             Devices = SafeDeviceState(),
-            PasswordAuthAllowed = _state.Auth.AllowPasswordAuth,
+            AllowedAuthModes = _state.Auth.EnabledAuthModes(),
             ServerTimeUtc = DateTime.UtcNow.ToString("O"),
         };
 

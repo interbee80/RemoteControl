@@ -85,10 +85,9 @@ internal static class Program
                     DiscoveryPort = options.DiscoveryPort,
                     DisableDiscovery = options.DisableDiscovery,
                     AddExclusions = options.AddExclusions,
-                    ServerHost = options.ServerHost,
+                    Password = options.Password,
                 };
                 installOptions.HostNames.AddRange(options.HostNames);
-                installOptions.CreateKeyFor = options.KeyFor;
                 return Installer.Install(installOptions);
             }
 
@@ -113,15 +112,17 @@ internal static class Program
                 return ok ? 0 : 1;
             }
 
-            case "create-key":
-                return Installer.CreateKey(options.Name ?? "Оператор", options.Permissions, options.ServerHost,
-                    options.Output, options.Days, options.Comment);
+            case "new-key":
+                return Installer.NewKeyFile(options.Output, options.Bytes);
 
-            case "create-user":
-                return Installer.CreateUser(options.Name ?? "operator", options.Permissions, options.Password);
+            case "keys":
+                return Installer.ListKeys();
 
-            case "revoke":
-                return Installer.RevokeCertificate(options.Name ?? string.Empty);
+            case "remove-key":
+                return Installer.RemoveKeyFile(options.Name ?? string.Empty);
+
+            case "set-password":
+                return Installer.SetPassword(options.Password);
 
             case "selftest":
                 ConfigureConsoleLogging();
@@ -198,10 +199,10 @@ internal static class Program
                  $"пользователь: {SessionHelper.GetCurrentProcessUser()}", category: "START");
         Log.Info($"Каталог данных: {RcPaths.ServerRoot}", category: "START");
 
-        if (state.InitialAdminPassword is not null)
+        if (state.InitialPassword is not null)
         {
-            Log.Warn($"Создана учётная запись admin с паролем: {state.InitialAdminPassword} — " +
-                     "смените его после первого входа.", category: "START");
+            Log.Warn($"Создан пароль сервера: {state.InitialPassword} — " +
+                     "смените его командой --set-password.", category: "START");
         }
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -303,12 +304,14 @@ internal static class Program
         Console.WriteLine($"RemoteControl Server {ServerHost.Version}");
         Console.WriteLine($"Данные: {RcPaths.ServerRoot}");
         Console.WriteLine($"Сертификат: {state.ServerCertificate.Thumbprint}");
+        Console.WriteLine("Способы входа: " + string.Join(", ", state.Auth.EnabledAuthModes()));
+        Console.WriteLine($"Файлов-ключей: {state.KeyFiles.List().Count} ({RcPaths.ServerKeysDirectory})");
         Console.WriteLine(state.Config.DiscoveryEnabled
             ? $"Обнаружение в сети: UDP {state.Config.DiscoveryPort}"
             : "Обнаружение в сети: отключено");
-        if (state.InitialAdminPassword is not null)
+        if (state.InitialPassword is not null)
         {
-            Console.WriteLine($"Учётная запись admin, пароль: {state.InitialAdminPassword}");
+            Console.WriteLine($"Пароль сервера: {state.InitialPassword}");
         }
 
         Console.WriteLine("Сервер запускается. Ctrl+C — остановка.");
@@ -438,11 +441,11 @@ internal sealed class CommandLine
     public int Port { get; private set; }
     public bool Purge { get; private set; }
     public string? Name { get; private set; }
+
+    /// <summary>Пароль сервера: для --install и --set-password.</summary>
     public string? Password { get; private set; }
+
     public string? Output { get; private set; }
-    public string? Comment { get; private set; }
-    public string? ServerHost { get; private set; }
-    public string? KeyFor { get; private set; }
     public string? DataDirectory { get; private set; }
     public int DiscoveryPort { get; private set; }
     public bool DisableDiscovery { get; private set; }
@@ -452,8 +455,10 @@ internal sealed class CommandLine
     public string? PipeName { get; private set; }
     public int SessionId { get; private set; } = -1;
     public int ParentProcessId { get; private set; }
-    public int Days { get; private set; } = 730;
-    public Permissions Permissions { get; private set; } = Permissions.Operator;
+
+    /// <summary>Размер файла-ключа в байтах (0 — случайный в диапазоне 64…128).</summary>
+    public int Bytes { get; private set; }
+
     public List<string> HostNames { get; } = [];
 
     public static CommandLine Parse(string[] args)
@@ -492,14 +497,17 @@ internal sealed class CommandLine
                 case "--discover":
                     result.Mode = "discover";
                     break;
-                case "--create-key":
-                    result.Mode = "create-key";
+                case "--new-key":
+                    result.Mode = "new-key";
                     break;
-                case "--create-user":
-                    result.Mode = "create-user";
+                case "--keys":
+                    result.Mode = "keys";
                     break;
-                case "--revoke":
-                    result.Mode = "revoke";
+                case "--remove-key":
+                    result.Mode = "remove-key";
+                    break;
+                case "--set-password":
+                    result.Mode = "set-password";
                     break;
                 case "--purge":
                     result.Purge = true;
@@ -518,14 +526,8 @@ internal sealed class CommandLine
                 case "--parent":
                     result.ParentProcessId = ParseInt(Next(args, ref i), 0);
                     break;
-                case "--days":
-                    result.Days = ParseInt(Next(args, ref i), 730);
-                    break;
                 case "--pipe":
                     result.PipeName = Next(args, ref i);
-                    break;
-                case "--host":
-                    result.ServerHost = Next(args, ref i);
                     break;
                 case "--hostname":
                     var hostName = Next(args, ref i);
@@ -568,20 +570,14 @@ internal sealed class CommandLine
                 case "--elevated-attempt":
                     result.ElevatedAttempt = true;
                     break;
-                case "--key-for":
-                    result.KeyFor = Next(args, ref i);
+                case "--bytes":
+                    result.Bytes = ParseInt(Next(args, ref i), 0);
                     break;
                 case "--out":
                     result.Output = Next(args, ref i);
                     break;
-                case "--comment":
-                    result.Comment = Next(args, ref i);
-                    break;
                 case "--password":
                     result.Password = Next(args, ref i);
-                    break;
-                case "--permissions":
-                    result.Permissions = ParsePermissions(Next(args, ref i));
                     break;
                 default:
                     if (!arg.StartsWith('-') && result.Name is null)
@@ -601,22 +597,6 @@ internal sealed class CommandLine
 
     private static int ParseInt(string? value, int fallback)
         => int.TryParse(value, out var parsed) ? parsed : fallback;
-
-    private static Permissions ParsePermissions(string? value)
-    {
-        if (Enum.TryParse<Permissions>(value, ignoreCase: true, out var parsed))
-        {
-            return parsed;
-        }
-
-        return value?.ToLowerInvariant() switch
-        {
-            "view" or "observer" => Permissions.Observer,
-            "full" or "admin" => Permissions.Full,
-            _ => Permissions.Operator,
-        };
-    }
-
     public static void PrintHelp()
     {
         Console.WriteLine("""
@@ -631,20 +611,20 @@ internal sealed class CommandLine
 
             Установка и обслуживание:
               --install [--port 7443] [--discovery-port 54320] [--hostname myhost]
-                        [--key-for "Имя оператора"] [--host 10.0.0.5]
-                        [--no-discovery] [--exclusions]
-                  Копирует файлы в Program Files, выпускает корневой УЦ и сертификат сервера,
+                        [--password Пароль] [--no-discovery] [--exclusions]
+                  Копирует файлы в Program Files, создаёт самоподписанный сертификат сервера,
                   проверяет средства защиты, создаёт службу от имени SYSTEM с автозапуском,
                   открывает порты в фаерволе (TCP для подключений и UDP для поиска серверов),
-                  запускает службу и проверяет, что она действительно работает,
-                  при --key-for сразу создаёт файл-ключ (адрес берётся из --host).
+                  запускает службу и проверяет, что она действительно работает.
+                  Если --password не указан, пароль сервера генерируется и печатается один раз;
+                  сразу же создаётся первый файл-ключ в каталоге keys.
                   --no-discovery отключает ответы на UDP-поиск.
                   --exclusions добавляет исключения Microsoft Defender (см. ниже).
               --uninstall [--purge]   Остановить и удалить службу (--purge — вместе с данными),
                                       добавленные исключения антивируса будут сняты.
               --start | --stop        Управление службой.
-              --status                Состояние службы, порт, сертификат, сеансы,
-                                      обнаруженные антивирусы и наличие исключений.
+              --status                Состояние службы, порт, сертификат, способы входа,
+                                      файлы-ключи, обнаруженные антивирусы.
               --menu                  Интерактивное меню установки.
               --no-elevate            Не запрашивать повышение прав (для систем развёртывания,
                                       которые сами запускают установку от имени SYSTEM).
@@ -666,20 +646,25 @@ internal sealed class CommandLine
                   Клиент рассылает UDP-запрос на этот порт и показывает найденные серверы
                   в окне «Поиск серверов в сети».
 
-            Учётные данные:
-              --create-key "Имя" [--permissions Operator|Full|Observer] [--host 10.0.0.5]
-                           [--days 730] [--out file.rckey] [--comment "..."]
-                  Выпустить файл-ключ .rckey (рекомендуемый способ входа).
-              --create-user логин [--password Пароль] [--permissions Full]
-                  Создать/обновить учётную запись для входа по паролю (резервный способ).
-              --revoke <отпечаток|file.rckey>
-                  Отозвать сертификат клиента.
+            Вход (сертификатов и УЦ нет):
+              --set-password [--password Пароль]
+                  Задать пароль сервера. Без --password генерируется и печатается.
+                  Клиент вводит его в поле «Пароль сервера».
+              --new-key [--bytes 96] [--out file.bin]
+                  Создать файл-ключ: случайные байты 64…128 (или --bytes), копия сохраняется
+                  по указанному пути, чтобы передать оператору. Ключ — просто набор байт:
+                  любой файл 32…256 байт, положенный в каталог keys, тоже работает.
+              --keys                  Список действительных файлов-ключей.
+              --remove-key <файл>     Удалить файл-ключ (он сразу перестаёт действовать).
+                  Третий способ — учётная запись Windows самого сервера: клиент вводит
+                  логин/пароль, сервер проверяет LogonUser и членство в «Администраторы».
 
             Отладка:
               --console [--data-dir C:\RC] [--port 7443] [--discovery-port 54320]
                   Запустить сервер в консоли (без регистрации службы). --data-dir выносит
                   каталог данных из %ProgramData% (портируемый режим).
-              --selftest              Проверить сертификаты, TLS, видео, устройства, звук и поиск.
+              --selftest              Проверить TLS, вход (пароль, файл-ключ), видео, устройства,
+                                      звук и поиск.
               --discover [--discovery-port 54320]
                   Найти серверы RemoteControl в локальной сети (диагностика).
 

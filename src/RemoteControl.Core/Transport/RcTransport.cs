@@ -11,18 +11,13 @@ namespace RemoteControl.Core.Transport;
 
 public sealed class RcServerListenerOptions
 {
+    /// <summary>Самоподписанный сертификат сервера (создаётся сервером автоматически).</summary>
     public required X509Certificate2 ServerCertificate { get; init; }
-
-    /// <summary>Корневой УЦ для проверки клиентских сертификатов.</summary>
-    public required X509Certificate2 CaCertificate { get; init; }
 
     /// <summary>IP-адрес прослушивания (по умолчанию все интерфейсы).</summary>
     public IPAddress BindAddress { get; init; } = IPAddress.Any;
 
     public int Port { get; init; } = Util.RcPaths.DefaultPort;
-
-    /// <summary>Клиент обязан предъявить сертификат (для режима «только файлы-ключи»).</summary>
-    public bool RequireClientCertificate { get; init; } = true;
 
     public int MaxPendingConnections { get; init; } = 32;
 
@@ -33,7 +28,6 @@ public sealed class RcServerListenerOptions
 public sealed class RcIncomingConnection : IAsyncDisposable
 {
     public required RcConnection Connection { get; init; }
-    public required X509Certificate2? ClientCertificate { get; init; }
     public required string RemoteAddress { get; init; }
     public required int RemotePort { get; init; }
     public required SslProtocols Protocol { get; init; }
@@ -45,8 +39,9 @@ public sealed class RcIncomingConnection : IAsyncDisposable
 }
 
 /// <summary>
-/// TLS-сервер RemoteControl: принимает подключения, выполняет рукопожатие
-/// (TLS 1.2/1.3 с клиентским сертификатом) и передаёт готовое соединение обработчику.
+/// TLS-сервер RemoteControl: шифрует канал самоподписанным сертификатом сервера
+/// и передаёт готовое соединение обработчику. Клиент сертификат не предъявляет —
+/// способ входа проверяется на уровне протокола (пароль, файл-ключ, учётная запись).
 /// </summary>
 public sealed class RcServerListener : IAsyncDisposable
 {
@@ -127,7 +122,6 @@ public sealed class RcServerListener : IAsyncDisposable
         var port = endpoint?.Port ?? 0;
         SslStream? ssl = null;
         RcIncomingConnection? incoming = null;
-        X509Certificate2? clientCertificate = null;
         try
         {
             client.NoDelay = true;
@@ -136,53 +130,23 @@ public sealed class RcServerListener : IAsyncDisposable
             client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
 
             ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
-            var capturedCertificate = (X509Certificate2?)null;
 
             var sslOptions = new SslServerAuthenticationOptions
             {
                 ServerCertificate = _options.ServerCertificate,
-                ClientCertificateRequired = true,
+                ClientCertificateRequired = false,
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-                RemoteCertificateValidationCallback = (_, certificate, _, _) =>
-                {
-                    if (certificate is null)
-                    {
-                        // Клиент без сертификата: решает прикладная политика (вход по паролю).
-                        return !_options.RequireClientCertificate;
-                    }
 
-                    var certificate2 = certificate as X509Certificate2 ??
-                                       X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
-                    capturedCertificate = certificate2;
-
-                    if (!CertificateFactory.ValidateClientChain(certificate2, _options.CaCertificate,
-                            out var chainError))
-                    {
-                        Log.Warn($"Клиент {address}:{port} предъявил недоверенный сертификат: {chainError}",
-                            nameof(RcServerListener));
-                        return false;
-                    }
-
-                    return true;
-                },
+                // RemoteCertificateValidationCallback здесь намеренно НЕ задаётся: как только
+                // он появляется, SslStream начинает запрашивать клиентский сертификат, и клиент
+                // без сертификата падает с SEC_E_NO_CREDENTIALS. Клиентский вход проверяется
+                // на уровне протокола (пароль, файл-ключ, учётная запись ПК).
             };
 
             using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(20));
             await ssl.AuthenticateAsServerAsync(sslOptions, handshakeTimeout.Token).ConfigureAwait(false);
-
-            clientCertificate = capturedCertificate ??
-                                (ssl.RemoteCertificate is null
-                                    ? null
-                                    : X509CertificateLoader.LoadCertificate(ssl.RemoteCertificate.GetRawCertData()));
-
-            if (_options.RequireClientCertificate && clientCertificate is null)
-            {
-                Log.Warn($"Клиент {address}:{port} не предъявил сертификат — соединение отклонено.",
-                    nameof(RcServerListener));
-                return;
-            }
 
             Interlocked.Increment(ref _activeCount);
             var channel = new MessageChannel(ssl);
@@ -190,7 +154,6 @@ public sealed class RcServerListener : IAsyncDisposable
             incoming = new RcIncomingConnection
             {
                 Connection = connection,
-                ClientCertificate = clientCertificate,
                 RemoteAddress = address,
                 RemotePort = port,
                 Protocol = ssl.SslProtocol,
@@ -202,11 +165,7 @@ public sealed class RcServerListener : IAsyncDisposable
                 _connections.Add(incoming);
             }
 
-            Log.Info($"Подключение установлено: {incoming.Describe()}" +
-                     (clientCertificate is null
-                         ? " (без сертификата)"
-                         : $" (клиент {CertificateFactory.Thumbprint(clientCertificate)})"),
-                nameof(RcServerListener));
+            Log.Info($"Подключение установлено: {incoming.Describe()}", nameof(RcServerListener));
 
             var handler = ConnectionHandler;
             if (handler is not null)
@@ -255,12 +214,10 @@ public sealed class RcServerListener : IAsyncDisposable
                 client.Dispose();
             }
 
-            clientCertificate?.Dispose();
             Log.Info($"Соединение {address}:{port} закрыто. Активных: {Volatile.Read(ref _activeCount)}",
                 nameof(RcServerListener));
         }
     }
-
     /// <summary>Принудительно закрыть все соединения (при остановке службы).</summary>
     public async Task CloseAllAsync(string reason)
     {
@@ -322,15 +279,6 @@ public sealed class RcClientConnectOptions
     public required string Host { get; init; }
     public int Port { get; init; } = Util.RcPaths.DefaultPort;
 
-    /// <summary>Клиентский сертификат из файла-ключа (может отсутствовать при входе по паролю).</summary>
-    public X509Certificate2? ClientCertificate { get; init; }
-
-    /// <summary>Корневой УЦ сервера из файла-ключа.</summary>
-    public X509Certificate2? CaCertificate { get; init; }
-
-    /// <summary>Закреплённый отпечаток сертификата сервера (pinning из .rckey).</summary>
-    public string? ExpectedServerThumbprint { get; init; }
-
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
     public TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(20);
@@ -346,7 +294,11 @@ public sealed class RcClientConnection : IAsyncDisposable
     public async ValueTask DisposeAsync() => await Connection.DisposeAsync().ConfigureAwait(false);
 }
 
-/// <summary>Клиентское подключение к серверу с проверкой сертификата по закреплённому отпечатку.</summary>
+/// <summary>
+/// Клиентское подключение: канал шифруется, но личность сервера не проверяется —
+/// под угрозой находится сервер, а не клиент, поэтому проверку сертификата сознательно
+/// не делаем (никаких УЦ, отпечатков и файлов доверия).
+/// </summary>
 public static class RcClientConnector
 {
     public static async Task<RcClientConnection> ConnectAsync(RcClientConnectOptions options,
@@ -366,7 +318,6 @@ public static class RcClientConnector
             client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
 
             X509Certificate2? serverCertificate = null;
-            var pinError = string.Empty;
 
             var sslOptions = new SslClientAuthenticationOptions
             {
@@ -375,54 +326,16 @@ public static class RcClientConnector
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                 RemoteCertificateValidationCallback = (_, certificate, _, _) =>
                 {
-                    if (certificate is null)
+                    if (certificate is not null)
                     {
-                        pinError = "Сервер не предъявил сертификат.";
-                        return false;
+                        serverCertificate = certificate as X509Certificate2 ??
+                                            X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
                     }
 
-                    serverCertificate = certificate as X509Certificate2 ??
-                                        X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
-
-                    if (!string.IsNullOrEmpty(options.ExpectedServerThumbprint))
-                    {
-                        if (!CertificateFactory.ThumbprintEquals(options.ExpectedServerThumbprint,
-                                serverCertificate.Thumbprint))
-                        {
-                            pinError = "Отпечаток сертификата сервера не совпадает с закреплённым в файле-ключе. " +
-                                       "Возможна подмена сервера.";
-                            return false;
-                        }
-
-                        return true;
-                    }
-
-                    if (options.CaCertificate is not null)
-                    {
-                        using var chain = new X509Chain();
-                        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-                        chain.ChainPolicy.CustomTrustStore.Add(options.CaCertificate);
-                        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                        chain.ChainPolicy.DisableCertificateDownloads = true;
-                        if (chain.Build(serverCertificate))
-                        {
-                            return true;
-                        }
-
-                        pinError = "Сертификат сервера не выдан доверенным УЦ.";
-                        return false;
-                    }
-
-                    // Первое подключение без файла-ключа: доверяем и запоминаем отпечаток (TOFU).
-                    pinError = string.Empty;
+                    // Сервер не аутентифицируем: рискует сервер, клиент только шифрует канал.
                     return true;
                 },
             };
-
-            if (options.ClientCertificate is not null)
-            {
-                sslOptions.ClientCertificates = new X509CertificateCollection { options.ClientCertificate };
-            }
 
             ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
             using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

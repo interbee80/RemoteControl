@@ -25,7 +25,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
 {
     private readonly Dispatcher _dispatcher;
     private readonly SessionStore _store;
-    private readonly ClientKeyStore _keyStore;
     private readonly VideoAssembler _assembler = new();
     private readonly InputBatcher _batcher = new();
     private readonly Queue<string> _logLines = new();
@@ -62,12 +61,10 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
     private string _desktopInfo = "—";
     private string _screenInfo = "—";
 
-    public RemoteSessionViewModel(SessionProfileViewModel profile, SessionStore store, ClientKeyStore keyStore,
-        Dispatcher dispatcher)
+    public RemoteSessionViewModel(SessionProfileViewModel profile, SessionStore store, Dispatcher dispatcher)
     {
         Profile = profile;
         _store = store;
-        _keyStore = keyStore;
         _dispatcher = dispatcher;
 
         _selectedPreset = profile.Model.QualityPreset;
@@ -329,98 +326,9 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         StatusText = "Подключение…";
         AddLog($"Подключение к {Address}…");
 
-        ImportedKey? key = null;
         try
         {
-            var request = new ConnectRequest
-            {
-                Host = Model.Host,
-                Port = Model.Port,
-                ClientName = Environment.MachineName,
-                AuthMode = Model.AuthMode,
-                UserName = Model.UserName,
-                Password = SessionStore.Unprotect(Model.ProtectedPassword),
-                KeyId = Model.KeyId,
-                WantSystemAudio = SystemAudio,
-                WantMicrophone = MicrophoneToServer,
-            };
-
-            if (Model.AuthMode == AuthModes.KeyFile)
-            {
-                if (string.IsNullOrEmpty(Model.KeyId))
-                {
-                    throw new InvalidOperationException(
-                        "Для входа по файлу-ключу выберите ключ в настройках сеанса.");
-                }
-
-                var password = SessionStore.Unprotect(Model.ProtectedKeyPassword) ??
-                               _keyStore.GetRememberedPassword(Model.KeyId);
-
-                key = _keyStore.Open(Model.KeyId, password, out var keyError);
-                if (key is null)
-                {
-                    // Пароль мог измениться — спрашиваем и запоминаем.
-                    password = PasswordPromptWindow.Ask("Пароль файла-ключа",
-                        $"Введите пароль файла-ключа «{Profile.KeyDisplayName ?? Model.KeyId}».");
-                    if (password is null)
-                    {
-                        throw new InvalidOperationException("Подключение отменено: пароль не введён.");
-                    }
-
-                    key = _keyStore.Open(Model.KeyId, password, out keyError);
-                    if (key is null)
-                    {
-                        throw new InvalidOperationException(keyError);
-                    }
-
-                    _keyStore.SetRememberedPassword(Model.KeyId, password);
-                }
-
-                request = new ConnectRequest
-                {
-                    Host = Model.Host,
-                    Port = Model.Port,
-                    ClientName = Environment.MachineName,
-                    AuthMode = Model.AuthMode,
-                    UserName = Model.UserName,
-                    Password = null,
-                    KeyId = Model.KeyId,
-                    WantSystemAudio = SystemAudio,
-                    WantMicrophone = MicrophoneToServer,
-                    ClientCertificate = key.ClientCertificate,
-                    CaCertificate = key.CaCertificate,
-                    ExpectedServerThumbprint = key.Envelope.ServerCertThumbprint,
-                    Quality = BuildQuality(),
-                };
-            }
-            else
-            {
-                if (string.IsNullOrEmpty(request.Password))
-                {
-                    var password = PasswordPromptWindow.Ask("Пароль",
-                        $"Введите пароль для входа на «{Profile.Name}» ({Model.UserName ?? "admin"}).");
-                    if (password is null)
-                    {
-                        throw new InvalidOperationException("Подключение отменено: пароль не введён.");
-                    }
-
-                    Model.ProtectedPassword = SessionStore.Protect(password);
-                    _store.Save();
-                    request = new ConnectRequest
-                    {
-                        Host = Model.Host,
-                        Port = Model.Port,
-                        ClientName = Environment.MachineName,
-                        AuthMode = AuthModes.Password,
-                        UserName = Model.UserName,
-                        Password = password,
-                        WantSystemAudio = SystemAudio,
-                        WantMicrophone = MicrophoneToServer,
-                        Quality = BuildQuality(),
-                    };
-                }
-            }
-
+            var request = BuildConnectRequest();
             _sessionCts?.Dispose();
             _sessionCts = new CancellationTokenSource();
 
@@ -503,9 +411,103 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
-            key?.Dispose();
             RaiseCommandStates();
         }
+    }
+
+    /// <summary>
+    /// Собрать запрос подключения по выбранному способу входа. Никаких сертификатов:
+    /// пароль сервера или учётной записи спрашивается один раз и запоминается через DPAPI,
+    /// файл-ключ — просто байты файла, который выдал администратор сервера.
+    /// </summary>
+    private ConnectRequest BuildConnectRequest()
+    {
+        var mode = string.IsNullOrWhiteSpace(Model.AuthMode) ? AuthModes.ServerPassword : Model.AuthMode;
+        var password = SessionStore.Unprotect(Model.ProtectedPassword);
+
+        ConnectRequest Build(string authMode, string? user, string? secret, byte[]? keyBytes = null) => new()
+        {
+            Host = Model.Host,
+            Port = Model.Port,
+            ClientName = Environment.MachineName,
+            AuthMode = authMode,
+            UserName = user,
+            Password = secret,
+            KeyFileBytes = keyBytes,
+            WantSystemAudio = SystemAudio,
+            WantMicrophone = MicrophoneToServer,
+            Quality = BuildQuality(),
+        };
+
+        switch (mode)
+        {
+            case AuthModes.KeyFile:
+            {
+                if (string.IsNullOrWhiteSpace(Model.KeyFilePath))
+                {
+                    throw new InvalidOperationException(
+                        "Для входа по файлу-ключу укажите файл в свойствах сеанса «" + Profile.Name + "».");
+                }
+
+                if (!File.Exists(Model.KeyFilePath))
+                {
+                    throw new InvalidOperationException($"Файл-ключ не найден: {Model.KeyFilePath}");
+                }
+
+                byte[] bytes;
+                try
+                {
+                    bytes = File.ReadAllBytes(Model.KeyFilePath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new InvalidOperationException($"Не удалось прочитать файл-ключ: {ex.Message}", ex);
+                }
+
+                return Build(AuthModes.KeyFile, null, null, bytes);
+            }
+
+            case AuthModes.WindowsAccount:
+            {
+                var user = string.IsNullOrWhiteSpace(Model.UserName) ? Environment.UserName : Model.UserName!.Trim();
+                if (string.IsNullOrEmpty(password))
+                {
+                    password = PasswordPromptWindow.Ask("Учётная запись ПК",
+                        $"Учётная запись Windows на сервере «{Profile.Name}» (логин {user}):");
+                    if (password is null)
+                    {
+                        throw new InvalidOperationException("Подключение отменено: пароль не введён.");
+                    }
+
+                    RememberPassword(password);
+                }
+
+                return Build(AuthModes.WindowsAccount, user, password);
+            }
+
+            default:
+            {
+                if (string.IsNullOrEmpty(password))
+                {
+                    password = PasswordPromptWindow.Ask("Пароль сервера",
+                        $"Пароль сервера «{Profile.Name}» (задан при установке):");
+                    if (password is null)
+                    {
+                        throw new InvalidOperationException("Подключение отменено: пароль не введён.");
+                    }
+
+                    RememberPassword(password);
+                }
+
+                return Build(AuthModes.ServerPassword, null, password);
+            }
+        }
+    }
+
+    private void RememberPassword(string password)
+    {
+        Model.ProtectedPassword = SessionStore.Protect(password);
+        _store.Save();
     }
 
     private string? _userSessionId;

@@ -31,8 +31,7 @@ public sealed class ClientSession : IAsyncDisposable
         ClientId = auth.ClientId;
         ClientName = auth.DisplayName;
         RemoteAddress = incoming.Describe();
-        ViaCertificate = auth.ViaCertificate;
-        CertificateThumbprint = auth.CertificateThumbprint;
+        AuthMethod = auth.AuthMethod;
         ConnectedUtc = DateTime.UtcNow;
         Quality = quality.Quality;
         Audio = audio;
@@ -45,8 +44,10 @@ public sealed class ClientSession : IAsyncDisposable
     public string ClientId { get; }
     public string ClientName { get; }
     public string RemoteAddress { get; }
-    public bool ViaCertificate { get; }
-    public string? CertificateThumbprint { get; }
+
+    /// <summary>Способ входа, которым подключился клиент (для журнала и статуса).</summary>
+    public string AuthMethod { get; } = string.Empty;
+
     public DateTime ConnectedUtc { get; }
     public QualityProfileDto Quality { get; set; }
     public AudioOptionsDto Audio { get; set; }
@@ -164,7 +165,7 @@ public sealed class ClientSession : IAsyncDisposable
         ClientId = ClientId,
         RemoteAddress = RemoteAddress,
         IsController = IsController,
-        ViaCertificate = ViaCertificate,
+        ViaCertificate = false,
         Quality = Quality.Preset,
         ConnectedUtc = ConnectedUtc.ToString("O"),
         BytesSent = BytesSent,

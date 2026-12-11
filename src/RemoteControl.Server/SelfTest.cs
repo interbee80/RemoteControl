@@ -26,9 +26,9 @@ public static class SelfTest
 
         var checks = new (string Name, Func<bool> Body)[]
         {
-            ("Сертификаты: УЦ, сервер, клиент, проверка цепочки", TestCertificates),
-            ("Файл-ключ .rckey: упаковка, подпись, защита паролем", TestKeyFile),
-            ("TLS 1.2/1.3 + клиентский сертификат + RPC", TestTlsAndRpc),
+            ("Сертификат сервера: самоподписанный, пригодный для TLS", TestServerCertificate),
+            ("Файлы-ключи: генерация, проверка байтов, фильтр размера", TestKeyFiles),
+            ("TLS 1.2/1.3 + вход по паролю сервера + RPC", TestTlsAndRpc),
             ("JPEG-конвейер: кодирование и сборка кадра", TestVideoPipeline),
             ("Мониторы и геометрия экрана", TestScreenInfo),
             ("Устройства ввода: перечисление (только чтение)", TestDevices),
@@ -36,7 +36,7 @@ public static class SelfTest
             ("Поиск серверов в сети: UDP-слушатель и широковещательный запрос", TestDiscovery),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
-            ("Пароли: PBKDF2 и защита секретов DPAPI", TestPasswords),
+            ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
         };
 
         foreach (var (name, body) in checks)
@@ -68,134 +68,13 @@ public static class SelfTest
         return _failed == 0 ? 0 : 1;
     }
 
-    private static bool TestCertificates()
+    private static bool TestServerCertificate()
     {
-        var options = new CertificateOptions { CaKeySizeBits = 2048, LeafKeySizeBits = 2048 };
-        using var ca = CertificateFactory.CreateRootAuthority("SelfTest Root CA", options);
-        using var server = CertificateFactory.CreateServerCertificate(ca, ["localhost", "127.0.0.1"], options);
-        var client = CertificateFactory.CreateClientCertificate(ca, "selftest-client", "Самотест",
-            Permissions.Full, options);
-
-        try
-        {
-            Assert(ca.HasPrivateKey, "у УЦ нет приватного ключа");
-            Assert(server.HasPrivateKey, "у сертификата сервера нет приватного ключа");
-            Assert(client.Certificate.HasPrivateKey, "у клиентского сертификата нет приватного ключа");
-
-            var chainOk = CertificateFactory.ValidateClientChain(client.Certificate, ca, out var chainError);
-            Assert(chainOk, "цепочка клиента не строится: " + chainError);
-
-            var clientId = CertificateFactory.ReadClientId(client.Certificate);
-            Assert(clientId == "selftest-client", $"идентификатор клиента в сертификате: «{clientId}»");
-
-            var permissions = CertificateFactory.ReadPermissions(client.Certificate);
-            Assert(permissions == Permissions.Full, $"права в сертификате: {permissions}");
-
-            var data = "проверка подписи"u8.ToArray();
-            var signature = CertificateFactory.SignData(ca, data);
-            Assert(CertificateFactory.VerifySignature(ca, data, signature), "подпись УЦ не проверяется");
-
-            using var foreign = CertificateFactory.CreateSelfSignedServer("Чужой сервер", ["x"]);
-            Assert(!CertificateFactory.ValidateClientChain(client.Certificate, foreign, out _),
-                "сертификат клиента принят чужим УЦ");
-            return true;
-        }
-        finally
-        {
-            client.Certificate.Dispose();
-        }
-    }
-
-    private static bool TestKeyFile()
-    {
-        var options = new CertificateOptions { CaKeySizeBits = 2048, LeafKeySizeBits = 2048 };
-        using var ca = CertificateFactory.CreateRootAuthority("KeyFile CA", options);
-        using var server = CertificateFactory.CreateServerCertificate(ca, ["127.0.0.1"], options);
-        var client = CertificateFactory.CreateClientCertificate(ca, "key-client", "Оператор", Permissions.Operator,
+        var options = new CertificateOptions { KeySizeBits = 2048 };
+        using var server = CertificateFactory.CreateSelfSignedServer("SelfTest Server", ["localhost", "127.0.0.1"],
             options);
-
-        try
-        {
-            var envelope = KeyFile.Build(ca, client.Certificate, "key-client", "Оператор", Permissions.Operator,
-                "192.168.1.10", 7443, "TEST-PC", server, "самотест", DateTimeOffset.UtcNow.AddDays(30));
-
-            var path = Path.Combine(Path.GetTempPath(), "selftest-" + Guid.NewGuid().ToString("N") + ".rckey");
-            KeyFile.Save(envelope, path);
-            try
-            {
-                var loaded = KeyFile.Load(path);
-                Assert(loaded.KeyId == envelope.KeyId, "ключ не пережил сохранение");
-                Assert(!string.IsNullOrEmpty(loaded.SignatureBase64), "нет подписи в файле-ключе");
-
-                // Диагностика: каноническое представление должно совпадать до и после сохранения.
-                var canonicalBefore = KeyFile.CanonicalBytes(envelope);
-                var canonicalAfter = KeyFile.CanonicalBytes(loaded);
-                if (!canonicalBefore.SequenceEqual(canonicalAfter))
-                {
-                    var textBefore = System.Text.Encoding.UTF8.GetString(canonicalBefore);
-                    var textAfter = System.Text.Encoding.UTF8.GetString(canonicalAfter);
-                    var index = 0;
-                    while (index < Math.Min(textBefore.Length, textAfter.Length) &&
-                           textBefore[index] == textAfter[index])
-                    {
-                        index++;
-                    }
-
-                    var from = Math.Max(0, index - 60);
-                    Console.WriteLine($"              канонические данные различаются с позиции {index}:");
-                    Console.WriteLine($"              до:    …{textBefore.Substring(from, Math.Min(160, textBefore.Length - from))}");
-                    Console.WriteLine($"              после: …{textAfter.Substring(from, Math.Min(160, textAfter.Length - from))}");
-                }
-
-                using var imported = KeyFile.Open(loaded, string.Empty);
-                Assert(imported.SignatureValid, "подпись файла-ключа недействительна");
-                Assert(imported.ClientCertificate.Thumbprint == client.Certificate.Thumbprint,
-                    "сертификат клиента не совпадает");
-
-                // Проверка защиты паролем.
-                var protectedEnvelope = KeyFile.Parse(KeyFile.Serialize(loaded));
-                KeyFile.SetClientCertificate(protectedEnvelope, client.Certificate, "secret-pass", ca);
-                Assert(!KeyFile.TryOpen(protectedEnvelope, "wrong", out _, out _),
-                    "неверный пароль принят");
-                Assert(KeyFile.TryOpen(protectedEnvelope, "secret-pass", out var opened, out _) && opened is not null,
-                    "верный пароль отвергнут");
-                opened?.Dispose();
-
-                // Подмена содержимого должна ломать подпись.
-                var tampered = KeyFile.Parse(KeyFile.Serialize(loaded));
-                tampered.Permissions = Permissions.Full;
-                Assert(!KeyFile.TryOpen(tampered, string.Empty, out var tamperedKey, out _) ||
-                       tamperedKey?.SignatureValid == false,
-                    "подмена прав не обнаружена");
-                tamperedKey?.Dispose();
-                return true;
-            }
-            finally
-            {
-                try
-                {
-                    File.Delete(path);
-                }
-                catch
-                {
-                    // ignore
-                }
-            }
-        }
-        finally
-        {
-            client.Certificate.Dispose();
-        }
-    }
-
-    private static bool TestTlsAndRpc()
-    {
-        var options = new CertificateOptions { CaKeySizeBits = 2048, LeafKeySizeBits = 2048 };
-        using var ca = CertificateFactory.CreateRootAuthority("TLS CA", options);
-        using var serverCertSource = CertificateFactory.CreateServerCertificate(ca, ["127.0.0.1", "localhost"],
-            options);
-        var clientData = CertificateFactory.CreateClientCertificate(ca, "tls-client", "TLS клиент",
-            Permissions.Operator, options);
+        Assert(server.HasPrivateKey, "у сертификата сервера нет приватного ключа");
+        Assert(!string.IsNullOrEmpty(CertificateFactory.Thumbprint(server)), "не удалось вычислить отпечаток");
 
         // SChannel требует приватный ключ в контейнере хранилища ключей Windows.
         // В ограниченной среде (без доступа к профилю) проверить TLS невозможно — честно пропускаем.
@@ -203,67 +82,144 @@ public static class SelfTest
         {
             Console.WriteLine($"          [пропущено] Хранилище ключей Windows недоступно: {storageError}");
             Console.WriteLine("          TLS проверяется только в обычном сеансе (не в ограниченной среде).");
-            clientData.Certificate.Dispose();
+            return true;
+        }
+
+        using var forTls = CertificateFactory.LoadPfxForTls(
+            CertificateFactory.ExportPfx(server, string.Empty), string.Empty);
+        Assert(forTls.HasPrivateKey, "сертификат не загружается для TLS (нет приватного ключа)");
+        return true;
+    }
+
+    private static bool TestKeyFiles()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "rc-keys-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = new KeyFileStore(directory);
+
+            // Генерация: размер должен попасть в диапазон 64…128 байт.
+            var generated = store.Generate();
+            var size = new FileInfo(generated).Length;
+            Assert(size is >= KeyFileStore.DefaultMinBytes and <= KeyFileStore.DefaultMaxBytes,
+                $"сгенерированный ключ неверного размера: {size}");
+
+            var generatedBytes = File.ReadAllBytes(generated);
+            Assert(store.TryMatch(generatedBytes, out var matched) &&
+                   matched == Path.GetFileName(generated),
+                "сгенерированный ключ не принимается сервером");
+
+            // Посторонние байты того же размера ключом не являются.
+            Assert(!store.TryMatch(System.Security.Cryptography.RandomNumberGenerator.GetBytes((int)size), out _),
+                "посторонние байты приняты как ключ");
+
+            // Файл, положенный в каталог вручную, работает без всякой выдачи.
+            var manual = Path.Combine(directory, "manual.bin");
+            var manualBytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(KeyFileStore.MinBytes);
+            File.WriteAllBytes(manual, manualBytes);
+            Assert(store.TryMatch(manualBytes, out _), "файл, положенный вручную, не принимается");
+
+            // Неподходящий размер игнорируется.
+            File.WriteAllBytes(Path.Combine(directory, "small.bin"), new byte[KeyFileStore.MinBytes - 1]);
+            File.WriteAllBytes(Path.Combine(directory, "big.bin"), new byte[KeyFileStore.MaxBytes + 1]);
+            var listed = store.List().Select(entry => entry.FileName).ToList();
+            Assert(!listed.Contains("small.bin") && !listed.Contains("big.bin"),
+                "файлы неподходящего размера попали в список ключей");
+            Assert(!store.TryMatch(new byte[4], out _), "слишком короткий ключ принят");
+
+            // Удаление файла немедленно отзывает ключ.
+            File.Delete(manual);
+            Assert(!store.TryMatch(manualBytes, out _), "удалённый ключ продолжает приниматься");
+            return true;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch
+            {
+                // временный каталог
+            }
+        }
+    }
+
+    private static bool TestTlsAndRpc()
+    {
+        var options = new CertificateOptions { KeySizeBits = 2048 };
+        using var serverCertSource = CertificateFactory.CreateSelfSignedServer("TLS SelfTest",
+            ["127.0.0.1", "localhost"], options);
+
+        if (!CertificateFactory.TryProbeKeyStorage(out var storageError))
+        {
+            Console.WriteLine($"          [пропущено] Хранилище ключей Windows недоступно: {storageError}");
+            Console.WriteLine("          TLS проверяется только в обычном сеансе (не в ограниченной среде).");
             return true;
         }
 
         using var serverCert = CertificateFactory.LoadPfxForTls(
             CertificateFactory.ExportPfx(serverCertSource, string.Empty), string.Empty);
-        using var clientCert = CertificateFactory.LoadPfxForTls(
-            CertificateFactory.ExportPfx(clientData.Certificate, string.Empty), string.Empty);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var policy = AuthPolicy.CreateDefault("selftest-password");
+        var serverSawHello = false;
+        var closedSignal = new TaskCompletionSource();
+
+        var listener = new Core.Transport.RcServerListener(new Core.Transport.RcServerListenerOptions
+        {
+            ServerCertificate = serverCert,
+            BindAddress = IPAddress.Loopback,
+            Port = 0,
+        });
+
+        listener.ConnectionHandler = async incoming =>
+        {
+            try
+            {
+                var frame = await incoming.Connection.Channel.ReceiveAsync(cts.Token);
+                if (frame is null || frame.Type != MessageType.ClientHello)
+                {
+                    return;
+                }
+
+                var hello = frame.Deserialize<ClientHelloDto>();
+                serverSawHello = hello is not null && hello.ClientName == "selftest";
+
+                var auth = policy.Authenticate(hello!, 0, incoming.RemoteAddress);
+                await incoming.Connection.Channel.SendJsonAsync(MessageType.ServerHello, new ServerHelloDto
+                {
+                    Accepted = auth.Success,
+                    ErrorText = auth.Error,
+                    ServerName = "selftest",
+                    Permissions = auth.Permissions,
+                }, cts.Token);
+
+                if (!auth.Success)
+                {
+                    return;
+                }
+
+                incoming.Connection.RequestHandler = (_, method, payload) => Task.FromResult<object?>(
+                    new { echo = method, value = payload?.ToString() });
+                incoming.Connection.Start();
+
+                // Соединение уже обслуживает свой цикл чтения — просто держим его до конца теста.
+                await Task.Delay(Timeout.Infinite, cts.Token);
+            }
+            catch
+            {
+                // соединение закрыто
+            }
+            finally
+            {
+                closedSignal.TrySetResult();
+            }
+        };
+
         try
         {
-            var listener = new Core.Transport.RcServerListener(new Core.Transport.RcServerListenerOptions
-            {
-                ServerCertificate = serverCert,
-                CaCertificate = ca,
-                BindAddress = IPAddress.Loopback,
-                Port = 0,
-                RequireClientCertificate = true,
-            });
-
-            var serverSawClientCert = false;
-            var serverSawHello = false;
-            var closedSignal = new TaskCompletionSource();
-
-            listener.ConnectionHandler = async incoming =>
-            {
-                try
-                {
-                    serverSawClientCert = incoming.ClientCertificate is not null;
-                    var frame = await incoming.Connection.Channel.ReceiveAsync(cts.Token);
-                    if (frame is null || frame.Type != MessageType.ClientHello)
-                    {
-                        return;
-                    }
-
-                    var hello = frame.Deserialize<ClientHelloDto>();
-                    serverSawHello = hello is not null && hello.ClientName == "selftest";
-
-                    await incoming.Connection.Channel.SendJsonAsync(MessageType.ServerHello, new ServerHelloDto
-                    {
-                        Accepted = true,
-                        ServerName = "selftest",
-                        Permissions = Permissions.Operator,
-                    }, cts.Token);
-
-                    incoming.Connection.RequestHandler = (_, method, payload) => Task.FromResult<object?>(
-                        new { echo = method, value = payload?.ToString() });
-                    incoming.Connection.Start();
-                    await incoming.Connection.Channel.ReceiveAsync(cts.Token);
-                }
-                catch
-                {
-                    // соединение закрыто
-                }
-                finally
-                {
-                    closedSignal.TrySetResult();
-                }
-            };
-
             listener.Start();
             var port = listener.LocalEndpoint?.Port ?? 0;
             Assert(port > 0, "сервер не занял порт");
@@ -272,60 +228,88 @@ public static class SelfTest
             {
                 Host = "127.0.0.1",
                 Port = port,
-                ClientCertificate = clientCert,
-                ExpectedServerThumbprint = serverCert.Thumbprint,
                 ConnectTimeout = TimeSpan.FromSeconds(15),
             }, cts.Token).GetAwaiter().GetResult();
 
             Assert(client.Connection.Channel.BaseStream is System.Net.Security.SslStream ssl && ssl.IsEncrypted,
                 "соединение не зашифровано");
 
+            // Ответ читаем через обработчик: цикл чтения соединения уже запущен соединителем,
+            // прямое чтение канала конфликтует с ним («another read operation is pending»).
+            var helloCompletion = new TaskCompletionSource<ServerHelloDto>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            client.Connection.MessageHandler = (_, message) =>
+            {
+                if (message.Type == MessageType.ServerHello)
+                {
+                    var hello = message.Deserialize<ServerHelloDto>();
+                    if (hello is not null)
+                    {
+                        helloCompletion.TrySetResult(hello);
+                    }
+                }
+
+                return Task.CompletedTask;
+            };
+
             client.Connection.SendJsonAsync(MessageType.ClientHello, new ClientHelloDto
             {
                 ClientName = "selftest",
-                AuthMode = AuthModes.KeyFile,
-                ClientId = "tls-client",
+                AuthMode = AuthModes.ServerPassword,
+                Password = "selftest-password",
             }, cts.Token).GetAwaiter().GetResult();
 
-            var helloFrame = client.Connection.Channel.ReceiveAsync(cts.Token).GetAwaiter().GetResult();
-            var response = helloFrame?.Deserialize<ServerHelloDto>();
-            Assert(response is { Accepted: true }, "сервер не подтвердил подключение");
+            var response = helloCompletion.Task.Wait(TimeSpan.FromSeconds(15)) ? helloCompletion.Task.Result : null;
+            Assert(response is { Accepted: true },
+                "сервер не подтвердил подключение по паролю: " + response?.ErrorText);
 
-            var rpc = client.Connection.RequestAsync("selftest.echo", new { } , cts.Token).GetAwaiter().GetResult();
+            var rpc = client.Connection.RequestAsync("selftest.echo", new { }, cts.Token).GetAwaiter().GetResult();
             Assert(rpc is not null, "RPC-вызов не вернул результат");
-
-            Assert(serverSawClientCert, "сервер не увидел клиентский сертификат");
             Assert(serverSawHello, "сервер не разобрал ClientHello");
-
-            // Проверка закрепления: неверный отпечаток должен ломать рукопожатие.
-            var pinRejected = false;
-            try
-            {
-                var bad = Core.Transport.RcClientConnector.ConnectAsync(
-                    new Core.Transport.RcClientConnectOptions
-                    {
-                        Host = "127.0.0.1",
-                        Port = port,
-                        ClientCertificate = clientCert,
-                        ExpectedServerThumbprint = "00" + new string('1', 38),
-                        ConnectTimeout = TimeSpan.FromSeconds(8),
-                    }, cts.Token).GetAwaiter().GetResult();
-            }
-            catch
-            {
-                pinRejected = true;
-            }
-
-            Assert(pinRejected, "подключение с неверным закреплённым отпечатком не было отклонено");
 
             client.Connection.CloseAsync().GetAwaiter().GetResult();
             client.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            listener.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+            // Неверный пароль должен получить отказ, а не соединение.
+            var bad = Core.Transport.RcClientConnector.ConnectAsync(new Core.Transport.RcClientConnectOptions
+            {
+                Host = "127.0.0.1",
+                Port = port,
+                ConnectTimeout = TimeSpan.FromSeconds(15),
+            }, cts.Token).GetAwaiter().GetResult();
+
+            var badCompletion = new TaskCompletionSource<ServerHelloDto>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            bad.Connection.MessageHandler = (_, message) =>
+            {
+                if (message.Type == MessageType.ServerHello)
+                {
+                    var hello = message.Deserialize<ServerHelloDto>();
+                    if (hello is not null)
+                    {
+                        badCompletion.TrySetResult(hello);
+                    }
+                }
+
+                return Task.CompletedTask;
+            };
+
+            bad.Connection.SendJsonAsync(MessageType.ClientHello, new ClientHelloDto
+            {
+                ClientName = "selftest-bad",
+                AuthMode = AuthModes.ServerPassword,
+                Password = "неверный",
+            }, cts.Token).GetAwaiter().GetResult();
+
+            var badResponse = badCompletion.Task.Wait(TimeSpan.FromSeconds(15)) ? badCompletion.Task.Result : null;
+            Assert(badResponse is { Accepted: false }, "неверный пароль сервера не был отклонён");
+            bad.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
             return true;
         }
         finally
         {
-            clientData.Certificate.Dispose();
+            listener.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
     }
 
@@ -461,8 +445,7 @@ public static class SelfTest
                 Machine = "SELFTEST",
                 Port = expectedTcpPort,
                 ServerVersion = "1.0.0-selftest",
-                KeyFileAuthAllowed = true,
-                PasswordAuthAllowed = true,
+                AllowedAuthModes = [AuthModes.ServerPassword, AuthModes.KeyFile],
                 AgentConnected = false,
             });
 
@@ -651,7 +634,7 @@ public static class SelfTest
     private const string InstallRootForTest = @"C:\Program Files\RemoteControl";
     private const string DataRootForTest = @"C:\ProgramData\RemoteControl";
 
-    private static bool TestPasswords()
+    private static bool TestAuth()
     {
         var hash = PasswordHasher.Hash("Сложный пароль 123!");
         Assert(PasswordHasher.Verify("Сложный пароль 123!", hash), "верный пароль отвергнут");
@@ -663,16 +646,41 @@ public static class SelfTest
         Assert(Dpapi.TryUnprotect(protectedData, out var plain, machineScope: true) && plain.SequenceEqual(secret),
             "DPAPI не расшифровал данные");
 
-        var policy = AuthPolicy.CreateDefault();
-        Assert(policy.InitialAdminPassword is not null, "пароль администратора не создан");
-        var result = policy.Authenticate(new ClientHelloDto
-        {
-            AuthMode = AuthModes.Password,
-            UserName = "admin",
-            Password = policy.InitialAdminPassword,
-        }, null, 0);
+        var policy = AuthPolicy.CreateDefault("selftest-password");
+        Assert(policy.EnabledAuthModes().Contains(AuthModes.ServerPassword), "пароль сервера выключен в политике");
 
-        Assert(result.Success, $"вход по паролю не работает: {result.Error}");
+        var good = policy.Authenticate(new ClientHelloDto
+        {
+            AuthMode = AuthModes.ServerPassword,
+            Password = "selftest-password",
+        }, 0, "127.0.0.1");
+        Assert(good.Success, "вход по паролю сервера не работает: " + good.Error);
+
+        var wrong = policy.Authenticate(new ClientHelloDto
+        {
+            AuthMode = AuthModes.ServerPassword,
+            Password = "неверный пароль",
+        }, 0, "127.0.0.1");
+        Assert(!wrong.Success, "неверный пароль сервера принят");
+
+        // Учётная запись с заведомо неверным паролем должна быть отвергнута.
+        var windows = policy.Authenticate(new ClientHelloDto
+        {
+            AuthMode = AuthModes.WindowsAccount,
+            UserName = Environment.UserName,
+            Password = "definitely-wrong-" + Guid.NewGuid().ToString("N"),
+        }, 0, "127.0.0.1");
+        Assert(!windows.Success, "неверный пароль учётной записи ПК принят");
+
+        // Файл-ключ, которого нет на сервере, тоже не должен пускать.
+        var unknownKey = policy.Authenticate(new ClientHelloDto
+        {
+            AuthMode = AuthModes.KeyFile,
+            KeyFileBytesBase64 = Convert.ToBase64String(
+                System.Security.Cryptography.RandomNumberGenerator.GetBytes(96)),
+        }, 0, "127.0.0.1");
+        Assert(!unknownKey.Success, "неизвестный файл-ключ принят");
+
         return true;
     }
 

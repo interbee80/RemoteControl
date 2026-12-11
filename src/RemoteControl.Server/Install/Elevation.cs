@@ -173,7 +173,7 @@ public static class Elevation
     public static bool ModeNeedsElevation(string mode) => mode switch
     {
         "install" or "uninstall" or "start" or "stop" or "menu" or "exclusions" or "remove-exclusions"
-            or "create-key" or "create-user" or "revoke" => true,
+            or "new-key" or "keys" or "remove-key" or "set-password" => true,
         _ => false,
     };
 }

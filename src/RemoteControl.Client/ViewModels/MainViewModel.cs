@@ -14,7 +14,6 @@ public sealed class MainViewModel : ViewModelBase
 {
     private readonly Dispatcher _dispatcher;
     private readonly SessionStore _store = new();
-    private readonly ClientKeyStore _keyStore = new();
 
     private SessionProfileViewModel? _selectedProfile;
     private RemoteSessionViewModel? _selectedSession;
@@ -31,12 +30,9 @@ public sealed class MainViewModel : ViewModelBase
         DuplicateProfileCommand = new AsyncRelayCommand(DuplicateProfileAsync, () => SelectedProfile is not null);
         ConnectCommand = new AsyncRelayCommand(_ => ConnectAsync(_ as SessionProfileViewModel ?? SelectedProfile),
             _ => (_ as SessionProfileViewModel ?? SelectedProfile) is not null);
-        ImportKeyCommand = new AsyncRelayCommand(ImportKeyAsync);
-        ManageKeysCommand = new AsyncRelayCommand(ManageKeysAsync);
         FindServersCommand = new AsyncRelayCommand(FindServersAsync);
         CloseSessionCommand = new AsyncRelayCommand(_ => CloseSessionAsync(_ as RemoteSessionViewModel ?? SelectedSession),
             _ => (_ as RemoteSessionViewModel ?? SelectedSession) is not null);
-        RefreshKeysCommand = new RelayCommand(RefreshKeys);
         OpenLogsCommand = new RelayCommand(OpenLogs);
     }
 
@@ -44,11 +40,7 @@ public sealed class MainViewModel : ViewModelBase
 
     public ObservableCollection<RemoteSessionViewModel> Sessions { get; } = [];
 
-    public ObservableCollection<KeyEntry> Keys { get; } = [];
-
     public SessionStore Store => _store;
-
-    public ClientKeyStore KeyStore => _keyStore;
 
     public ClientSettings Settings => _store.Settings;
 
@@ -101,14 +93,11 @@ public sealed class MainViewModel : ViewModelBase
     public AsyncRelayCommand DeleteProfileCommand { get; }
     public AsyncRelayCommand DuplicateProfileCommand { get; }
     public AsyncRelayCommand ConnectCommand { get; }
-    public AsyncRelayCommand ImportKeyCommand { get; }
-    public AsyncRelayCommand ManageKeysCommand { get; }
 
     /// <summary>Поиск серверов RemoteControl в локальной сети (UDP-рассылка).</summary>
     public AsyncRelayCommand FindServersCommand { get; }
 
     public AsyncRelayCommand CloseSessionCommand { get; }
-    public RelayCommand RefreshKeysCommand { get; }
     public RelayCommand OpenLogsCommand { get; }
 
     private readonly List<SessionProfileViewModel> _allProfiles = [];
@@ -116,7 +105,6 @@ public sealed class MainViewModel : ViewModelBase
     public void Initialize()
     {
         _store.Load();
-        RefreshKeys();
 
         foreach (var profile in _store.Settings.Profiles)
         {
@@ -127,32 +115,11 @@ public sealed class MainViewModel : ViewModelBase
 
         SelectedProfile = Profiles.FirstOrDefault(p => p.Id == _store.Settings.LastProfileId) ?? Profiles.FirstOrDefault();
 
-        if (Profiles.Count == 0)
-        {
-            StatusLine = "Добавьте сеанс, импортируйте файл-ключ (.rckey) или найдите серверы в сети";
-        }
-        else
-        {
-            StatusLine = $"Сохранённых сеансов: {Profiles.Count}, ключей: {Keys.Count}";
-        }
+        StatusLine = Profiles.Count == 0
+            ? "Добавьте сеанс или найдите серверы в сети"
+            : $"Сохранённых сеансов: {Profiles.Count}";
 
-        Log.Info($"Клиент готов: сеансов {Profiles.Count}, ключей {Keys.Count}", nameof(MainViewModel));
-    }
-
-    public void RefreshKeys()
-    {
-        Keys.Clear();
-        foreach (var key in _keyStore.List())
-        {
-            Keys.Add(key);
-        }
-
-        foreach (var profile in _allProfiles)
-        {
-            profile.KeyDisplayName = string.IsNullOrEmpty(profile.Model.KeyId)
-                ? null
-                : Keys.FirstOrDefault(k => k.KeyId == profile.Model.KeyId)?.DisplayName ?? profile.Model.KeyId;
-        }
+        Log.Info($"Клиент готов: сеансов {Profiles.Count}", nameof(MainViewModel));
     }
 
     private void ApplyFilter()
@@ -176,7 +143,6 @@ public sealed class MainViewModel : ViewModelBase
         var profile = new SessionProfile
         {
             Name = "Новый сеанс",
-            KeyId = Keys.FirstOrDefault()?.KeyId,
         };
 
         if (await ShowEditorAsync(profile, isNew: true).ConfigureAwait(true))
@@ -184,7 +150,6 @@ public sealed class MainViewModel : ViewModelBase
             _store.AddOrUpdate(profile);
             var vm = new SessionProfileViewModel(profile);
             _allProfiles.Add(vm);
-            RefreshKeys();
             ApplyFilter();
             SelectedProfile = vm;
             StatusLine = $"Сеанс «{profile.Name}» создан";
@@ -204,7 +169,6 @@ public sealed class MainViewModel : ViewModelBase
             CopyInto(clone, SelectedProfile.Model);
             _store.AddOrUpdate(SelectedProfile.Model);
             SelectedProfile.Refresh();
-            SelectedProfile.KeyDisplayName = Keys.FirstOrDefault(k => k.KeyId == SelectedProfile.Model.KeyId)?.DisplayName;
             StatusLine = $"Сеанс «{SelectedProfile.Name}» сохранён";
         }
     }
@@ -266,24 +230,16 @@ public sealed class MainViewModel : ViewModelBase
             return;
         }
 
-        if (string.IsNullOrEmpty(profile.Model.KeyId) && profile.Model.AuthMode == AuthModes.KeyFile)
+        if (string.IsNullOrEmpty(profile.Model.KeyFilePath) && profile.Model.AuthMode == AuthModes.KeyFile)
         {
-            var answer = MessageBox.Show(
-                "Для этого сеанса не выбран файл-ключ.\n\nИмпортировать файл-ключ (.rckey) сейчас?",
-                "RemoteControl", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Yes)
-            {
-                await ImportKeyAsync().ConfigureAwait(true);
-                if (Keys.Count == 0)
-                {
-                    return;
-                }
-
-                profile.Model.KeyId = Keys[0].KeyId;
-            }
+            MessageBox.Show(
+                "Для этого сеанса не выбран файл-ключ.\n\n" +
+                "Откройте свойства сеанса и укажите файл, который выдал администратор сервера.",
+                "RemoteControl", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
 
-        var session = new RemoteSessionViewModel(profile, _store, _keyStore, _dispatcher);
+        var session = new RemoteSessionViewModel(profile, _store, _dispatcher);
         session.Closed += () => _dispatcher.InvokeAsync(() => OnSessionClosed(session));
         Sessions.Add(session);
         SelectedSession = session;
@@ -361,17 +317,22 @@ public sealed class MainViewModel : ViewModelBase
                 continue;
             }
 
-            var keyAuthAllowed = found.Response.KeyFileAuthAllowed;
+            var modes = found.Response.AllowedAuthModes;
+            var authMode = modes.Contains(AuthModes.ServerPassword)
+                ? AuthModes.ServerPassword
+                : modes.Contains(AuthModes.KeyFile)
+                    ? AuthModes.KeyFile
+                    : AuthModes.WindowsAccount;
+
             var profile = new SessionProfile
             {
                 Name = found.DisplayName,
                 Host = host,
                 Port = found.Response.Port,
-                AuthMode = keyAuthAllowed ? AuthModes.KeyFile : AuthModes.Password,
-                KeyId = keyAuthAllowed ? Keys.FirstOrDefault()?.KeyId : null,
-                UserName = keyAuthAllowed ? null : "admin",
+                AuthMode = authMode,
+                UserName = authMode == AuthModes.WindowsAccount ? Environment.UserName : null,
                 Group = "Найдено в сети",
-                Notes = $" Найден автоматически {DateTime.Now:dd.MM.yyyy HH:mm}. " +
+                Notes = $"Найден автоматически {DateTime.Now:dd.MM.yyyy HH:mm}. " +
                         $"Способы входа: {found.Capabilities}. Сервер {found.Response.ServerVersion}, " +
                         $"ОС {found.Response.OsVersion}.",
                 QualityPreset = QualityPresets.Balanced,
@@ -385,7 +346,6 @@ public sealed class MainViewModel : ViewModelBase
             Log.Info($"Из поиска добавлен сеанс «{profile.Name}» ({profile.Address}).", nameof(MainViewModel));
         }
 
-        RefreshKeys();
         ApplyFilter();
 
         if (created.Count > 0)
@@ -403,71 +363,6 @@ public sealed class MainViewModel : ViewModelBase
         {
             await ConnectAsync(created[0]).ConfigureAwait(true);
         }
-    }
-
-    private async Task ImportKeyAsync()
-    {
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "Выберите файл-ключ RemoteControl",
-            Filter = "Файл-ключ RemoteControl (*.rckey)|*.rckey|Все файлы (*.*)|*.*",
-            CheckFileExists = true,
-        };
-
-        if (dialog.ShowDialog() != true)
-        {
-            return;
-        }
-
-        var password = PasswordPromptWindow.Ask("Пароль файла-ключа",
-            "Введите пароль файла-ключа (если он не задан — оставьте поле пустым).");
-        if (password is null)
-        {
-            return;
-        }
-
-        var entry = _keyStore.Import(dialog.FileName, password, rememberPassword: true, out var error);
-        if (entry is null)
-        {
-            MessageBox.Show("Не удалось импортировать файл-ключ:\n\n" + error, "RemoteControl",
-                MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
-        }
-
-        RefreshKeys();
-        StatusLine = $"Импортирован ключ «{entry.DisplayName}» ({entry.Permissions})";
-
-        // Обновляем профиль, если host совпадает по имени.
-        var profile = SelectedProfile;
-        if (profile is not null)
-        {
-            profile.Model.KeyId = entry.KeyId;
-            profile.Model.AuthMode = AuthModes.KeyFile;
-            if (!string.IsNullOrEmpty(entry.ServerHost) &&
-                (profile.Model.Host is "127.0.0.1" or "localhost" or ""))
-            {
-                profile.Model.Host = entry.ServerHost;
-            }
-
-            if (entry.ServerPort > 0)
-            {
-                profile.Model.Port = entry.ServerPort;
-            }
-
-            _store.AddOrUpdate(profile.Model);
-            profile.Refresh();
-            profile.KeyDisplayName = entry.DisplayName;
-        }
-
-        await Task.CompletedTask.ConfigureAwait(true);
-    }
-
-    private async Task ManageKeysAsync()
-    {
-        var window = new KeyManagerWindow(Keys, _keyStore) { Owner = Application.Current.MainWindow };
-        window.ShowDialog();
-        RefreshKeys();
-        await Task.CompletedTask.ConfigureAwait(true);
     }
 
     private void OpenLogs()
@@ -489,7 +384,7 @@ public sealed class MainViewModel : ViewModelBase
 
     private Task<bool> ShowEditorAsync(SessionProfile profile, bool isNew)
     {
-        var window = new SessionEditorWindow(profile, Keys.ToList(), isNew)
+        var window = new SessionEditorWindow(profile, isNew)
         {
             Owner = Application.Current.MainWindow,
         };
@@ -503,10 +398,9 @@ public sealed class MainViewModel : ViewModelBase
         target.Host = source.Host;
         target.Port = source.Port;
         target.AuthMode = source.AuthMode;
-        target.KeyId = source.KeyId;
+        target.KeyFilePath = source.KeyFilePath;
         target.UserName = source.UserName;
         target.ProtectedPassword = source.ProtectedPassword;
-        target.ProtectedKeyPassword = source.ProtectedKeyPassword;
         target.Group = source.Group;
         target.Notes = source.Notes;
         target.QualityPreset = source.QualityPreset;

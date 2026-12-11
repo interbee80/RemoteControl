@@ -1,38 +1,25 @@
-﻿<#
+<#
 .SYNOPSIS
-    Выпуск файла-ключа .rckey для оператора (рекомендуемый способ входа).
+    Создание файла-ключа для оператора (простой способ входа без пароля).
 
 .DESCRIPTION
-    Файл-ключ содержит клиентский сертификат, закрытый ключ, корневой сертификат
-    сервера, закреплённый отпечаток сертификата сервера и права сеанса.
-    Это заменяет пароль более стойким и удобным механизмом.
+    Файл-ключ — это просто набор случайных байт. Сервер считает действительными все файлы
+    в каталоге keys размером 32…256 байт, поэтому ключ не нужно «выпускать»: достаточно
+    положить файл в каталог сервера (это и делает команда --new-key) и передать копию
+    оператору.
 
 .EXAMPLE
-    .\make-key.ps1 -Name "Иванов (ноутбук)" -Permissions Full
-    .\make-key.ps1 -Name "Наблюдатель" -Permissions Observer -Days 90
+    .\make-key.ps1
+    .\make-key.ps1 -Bytes 128 -OutFile "$env:USERPROFILE\Desktop\ivanov.bin"
 #>
 [CmdletBinding()]
 param(
-    # Отображаемое имя оператора (попадёт в сертификат и в файл-ключ).
-    [Parameter(Mandatory = $true)]
-    [string]$Name,
+    # Размер ключа в байтах (32…256). 0 — случайный в диапазоне 64…128.
+    [ValidateRange(0, 256)]
+    [int]$Bytes = 0,
 
-    # Observer — только просмотр, Operator — управление, Full — всё, включая устройства и питание.
-    [ValidateSet('Observer', 'Operator', 'Full')]
-    [string]$Permissions = 'Operator',
-
-    # Срок действия ключа в днях (0 — бессрочно).
-    [int]$Days = 730,
-
-    # Адрес сервера, который будет записан в файл-ключ.
-    # Имя -ServerHost выбрано намеренно: $Host — автоматическая переменная PowerShell.
-    [Alias('Host')]
-    [string]$ServerHost,
-
-    # Куда сохранить файл (по умолчанию — текущий каталог).
-    [string]$OutFile,
-
-    [string]$Comment
+    # Куда сохранить копию для оператора (по умолчанию — рабочий стол).
+    [string]$OutFile = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'RemoteControl-key.bin')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,16 +35,14 @@ if (-not (Test-Path $serverExe)) {
     throw 'Не найден RemoteControl.Server.exe.'
 }
 
-$arguments = @('--create-key', $Name, '--permissions', $Permissions, '--days', $Days)
-if ($ServerHost) { $arguments += @('--host', $ServerHost) }
-if ($OutFile) { $arguments += @('--out', $OutFile) }
-if ($Comment) { $arguments += @('--comment', $Comment) }
+$arguments = @('--new-key', '--out', $OutFile)
+if ($Bytes -gt 0) { $arguments += @('--bytes', $Bytes) }
 
-Write-Host "Выпуск файла-ключа для «$Name» (права: $Permissions, срок: $(if ($Days -gt 0) { "$Days дн." } else { 'бессрочно' }))…" -ForegroundColor Cyan
+Write-Host "Создание файла-ключа и копии в $OutFile…" -ForegroundColor Cyan
 & $serverExe @arguments
 
 if ($LASTEXITCODE -ne 0) { throw "Не удалось создать файл-ключ (код $LASTEXITCODE)." }
 
 Write-Host ''
-Write-Host 'Передайте файл .rckey оператору. В клиенте: «Импорт ключа…» → выбрать файл.' -ForegroundColor Green
-Write-Host 'Файл содержит закрытый ключ — передавайте его по защищённому каналу.' -ForegroundColor Yellow
+Write-Host 'Передайте файл оператору. В клиенте: свойства сеанса → «Файл-ключ» → «Выбрать…».' -ForegroundColor Green
+Write-Host 'Отзыв: удалить файл из каталога keys командой --remove-key.' -ForegroundColor Yellow

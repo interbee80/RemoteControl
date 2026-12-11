@@ -1,4 +1,3 @@
-using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol;
@@ -13,19 +12,18 @@ public sealed class ConnectRequest
     public int Port { get; init; } = 7443;
     public string ClientName { get; init; } = Environment.MachineName;
 
-    /// <summary>Клиентский сертификат из файла-ключа (null при входе по паролю без ключа).</summary>
-    public X509Certificate2? ClientCertificate { get; init; }
+    /// <summary>Способ входа: пароль сервера, файл-ключ или учётная запись ПК сервера.</summary>
+    public string AuthMode { get; init; } = AuthModes.ServerPassword;
 
-    /// <summary>Корневой УЦ из файла-ключа (для проверки сервера).</summary>
-    public X509Certificate2? CaCertificate { get; init; }
-
-    /// <summary>Закреплённый отпечаток сертификата сервера.</summary>
-    public string? ExpectedServerThumbprint { get; init; }
-
-    public string AuthMode { get; init; } = AuthModes.KeyFile;
+    /// <summary>Логин учётной записи Windows на сервере (только для режима «учётная запись»).</summary>
     public string? UserName { get; init; }
+
+    /// <summary>Пароль сервера или пароль учётной записи ПК.</summary>
     public string? Password { get; init; }
-    public string? KeyId { get; init; }
+
+    /// <summary>Содержимое выбранного файла-ключа (только для режима «файл-ключ»).</summary>
+    public byte[]? KeyFileBytes { get; init; }
+
     public bool WantSystemAudio { get; init; }
     public bool WantMicrophone { get; init; }
     public QualityProfileDto? Quality { get; init; }
@@ -66,9 +64,6 @@ public sealed class RcClientSession : IAsyncDisposable
         {
             Host = request.Host,
             Port = request.Port,
-            ClientCertificate = request.ClientCertificate,
-            CaCertificate = request.CaCertificate,
-            ExpectedServerThumbprint = request.ExpectedServerThumbprint,
             ConnectTimeout = TimeSpan.FromSeconds(15),
             HandshakeTimeout = TimeSpan.FromSeconds(20),
         };
@@ -96,16 +91,17 @@ public sealed class RcClientSession : IAsyncDisposable
         var hello = new ClientHelloDto
         {
             ClientName = request.ClientName,
-            ClientId = request.KeyId ?? Environment.MachineName,
+            ClientId = Environment.MachineName,
             AuthMode = request.AuthMode,
             UserName = request.UserName,
             Password = request.Password,
-            ClientCertThumbprint = request.ClientCertificate?.Thumbprint,
+            KeyFileBytesBase64 = request.KeyFileBytes is { Length: > 0 }
+                ? Convert.ToBase64String(request.KeyFileBytes)
+                : null,
             WantsSystemAudio = request.WantSystemAudio,
             WantsMicrophone = request.WantMicrophone,
             ClientVersion = typeof(RcClientSession).Assembly.GetName().Version?.ToString(),
             OsVersion = Environment.OSVersion.VersionString,
-            KeyId = request.KeyId,
         };
 
         await connection.SendJsonAsync(MessageType.ClientHello, hello, cancellationToken).ConfigureAwait(false);
@@ -132,7 +128,16 @@ public sealed class RcClientSession : IAsyncDisposable
 
         if (request.Quality is not null)
         {
-            await CallAsync(RpcMethods.VideoSetQuality, request.Quality, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await CallAsync(RpcMethods.VideoSetQuality, request.Quality, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // Агент может быть ещё не готов: это не повод рвать подключение —
+                // картинка появится, когда агент запустится.
+                Log.Warn($"Качество не применено: {ex.Message}", nameof(RcClientSession));
+            }
         }
 
         return Hello;

@@ -67,14 +67,8 @@ public sealed class DiscoveryResponseDto
     public int ProtocolVersion { get; set; } = Protocol.RcJson.ProtocolVersion;
     public string OsVersion { get; set; } = string.Empty;
 
-    /// <summary>Разрешён вход по файлу-ключу (клиентскому сертификату).</summary>
-    public bool KeyFileAuthAllowed { get; set; } = true;
-
-    /// <summary>Разрешён вход по логину и паролю.</summary>
-    public bool PasswordAuthAllowed { get; set; }
-
-    /// <summary>Обязателен клиентский сертификат при любом способе входа.</summary>
-    public bool CertificateRequired { get; set; }
+    /// <summary>Способы входа, разрешённые сервером (пароль / файл-ключ / учётная запись ПК).</summary>
+    public List<string> AllowedAuthModes { get; set; } = [];
 
     /// <summary>Агент запущен и картинка доступна.</summary>
     public bool AgentConnected { get; set; }
@@ -116,14 +110,20 @@ public sealed class DiscoveryResult
         get
         {
             var parts = new List<string>();
-            if (Response.KeyFileAuthAllowed)
+            foreach (var mode in Response.AllowedAuthModes)
             {
-                parts.Add("ключ");
+                parts.Add(mode switch
+                {
+                    Protocol.AuthModes.ServerPassword => "пароль сервера",
+                    Protocol.AuthModes.KeyFile => "файл-ключ",
+                    Protocol.AuthModes.WindowsAccount => "учётная запись ПК",
+                    _ => mode,
+                });
             }
 
-            if (Response.PasswordAuthAllowed)
+            if (parts.Count == 0)
             {
-                parts.Add("пароль");
+                parts.Add("вход запрещён");
             }
 
             if (Response.AgentConnected)

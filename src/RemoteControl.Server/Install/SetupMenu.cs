@@ -32,13 +32,15 @@ internal static class SetupMenu
 
             Console.WriteLine("  Выберите действие:");
             Console.WriteLine(elevated
-                ? "    1 — установить службу (файлы, сертификаты, фаервол, запуск)"
+                ? "    1 — установить службу (файлы, сертификат, фаервол, запуск)"
                 : "    1 — установить службу (требуются права администратора)");
             Console.WriteLine("    2 — переустановить / обновить файлы");
             Console.WriteLine("    3 — состояние службы и средства защиты");
             Console.WriteLine("    4 — выпустить файл-ключ для оператора");
-            Console.WriteLine("    5 — исключения антивируса");
-            Console.WriteLine("    6 — удалить службу");
+            Console.WriteLine("    5 — список файлов-ключей");
+            Console.WriteLine("    6 — задать пароль сервера");
+            Console.WriteLine("    7 — исключения антивируса");
+            Console.WriteLine("    8 — удалить службу");
             Console.WriteLine("    0 — выход");
             Console.Write("  Действие: ");
 
@@ -74,7 +76,7 @@ internal static class SetupMenu
                 case "4":
                     if (!elevated)
                     {
-                        Console.WriteLine("  Нужны права администратора (ключ подписывается ключом УЦ сервера).");
+                        Console.WriteLine("  Нужны права администратора для записи в каталог сервера.");
                         break;
                     }
 
@@ -82,6 +84,20 @@ internal static class SetupMenu
                     break;
 
                 case "5":
+                    ListKeysInteractive();
+                    break;
+
+                case "6":
+                    if (!elevated)
+                    {
+                        Console.WriteLine("  Нужны права администратора для изменения пароля сервера.");
+                        break;
+                    }
+
+                    SetPasswordInteractive();
+                    break;
+
+                case "7":
                     if (!elevated)
                     {
                         Console.WriteLine("  Нужны права администратора для изменения настроек защиты.");
@@ -91,14 +107,14 @@ internal static class SetupMenu
                     Installer.Exclusions(add: true);
                     break;
 
-                case "6":
+                case "8":
                     if (!elevated)
                     {
                         Console.WriteLine("  Нужны права администратора.");
                         break;
                     }
 
-                    Console.Write("  Удалить службу вместе с данными (ключи, сертификаты)? [y/N]: ");
+                    Console.Write("  Удалить службу вместе с данными (ключи, сертификат, настройки)? [y/N]: ");
                     var purge = ReadLine()?.Equals("y", StringComparison.OrdinalIgnoreCase) == true;
                     Installer.Uninstall(purge);
                     break;
@@ -110,7 +126,7 @@ internal static class SetupMenu
                     return 0;
 
                 default:
-                    Console.WriteLine("  Неизвестный пункт. Введите число от 0 до 6.");
+                    Console.WriteLine("  Неизвестный пункт. Введите число от 0 до 8.");
                     break;
             }
 
@@ -151,13 +167,10 @@ internal static class SetupMenu
         var discoveryPort = AskInt("  Порт поиска в сети (UDP)", Core.Discovery.DiscoveryProtocol.DefaultPort, 1, 65535);
         options.DiscoveryPort = discoveryPort;
 
-        var host = AskString("  Адрес этого сервера для файла-ключа (Enter — определить автоматически)", null);
-        options.ServerHost = host;
-
-        var operatorName = AskString("  Выпустить файл-ключ для оператора (Enter — не выпускать)", null);
-        if (!string.IsNullOrWhiteSpace(operatorName))
+        var password = AskString("  Пароль сервера для входа клиентов (Enter — сгенерировать)", null);
+        if (!string.IsNullOrWhiteSpace(password))
         {
-            options.CreateKeyFor = operatorName.Trim();
+            options.Password = password.Trim();
         }
 
         var addExclusions = AskYesNo("  Добавить исключения Microsoft Defender автоматически", true);
@@ -170,7 +183,8 @@ internal static class SetupMenu
         {
             Console.WriteLine();
             Console.WriteLine("  Установка завершена успешно.");
-            Console.WriteLine("  Дальше: клиент RemoteControl.Client.exe, импорт файла-ключа и подключение.");
+            Console.WriteLine("  Дальше: клиент RemoteControl.Client.exe → адрес сервера → пароль сервера,");
+            Console.WriteLine("  файл-ключ из каталога keys или логин/пароль администратора сервера.");
         }
         else
         {
@@ -182,26 +196,14 @@ internal static class SetupMenu
 
     private static void IssueKeyInteractive()
     {
-        var name = AskString("  Имя оператора", Environment.UserName);
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            Console.WriteLine("  Имя не указано — отмена.");
-            return;
-        }
-
-        Console.WriteLine("  Права: 1 — только просмотр, 2 — управление (по умолчанию), 3 — полные");
-        var permissions = ReadLine() switch
-        {
-            "1" => Permissions.Observer,
-            "3" => Permissions.Full,
-            _ => Permissions.Operator,
-        };
-
-        var days = AskInt("  Срок действия, дней (0 — бессрочно)", 730, 0, 36500);
-        var host = AskString("  Адрес сервера в файле-ключе (Enter — определить автоматически)", null);
-
-        Installer.CreateKey(name.Trim(), permissions, host, null, days, "Выпущен из меню установки");
+        var bytes = AskInt("  Размер ключа в байтах (0 — случайный 64…128)",
+            KeyFileStore.DefaultMinBytes, 0, KeyFileStore.MaxBytes);
+        Installer.NewKeyFile(null, bytes > 0 ? bytes : null);
     }
+
+    private static void SetPasswordInteractive() => Installer.SetPassword(null);
+
+    private static void ListKeysInteractive() => Installer.ListKeys();
 
     // ---------------------------------------------------------------- ввод
 

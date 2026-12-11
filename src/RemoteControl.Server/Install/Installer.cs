@@ -73,6 +73,13 @@ public static class Installer
         }
 
         state.Config.Normalize();
+
+        // Пароль сервера: из параметра установки, иначе — уже сохранённый, иначе сгенерированный.
+        if (!string.IsNullOrWhiteSpace(options.Password))
+        {
+            state.Auth.SetServerPassword(options.Password!);
+        }
+
         state.Save();
 
         Console.WriteLine($"Каталог данных: {RcPaths.ServerRoot}");
@@ -81,12 +88,10 @@ public static class Installer
             ? $"Поиск серверов в сети (UDP): {state.Config.DiscoveryPort}"
             : "Поиск серверов в сети: отключён");
         Console.WriteLine($"Сертификат сервера: {state.ServerCertificate.Thumbprint}");
-        Console.WriteLine($"Корневой УЦ: {state.CaCertificate.Thumbprint}");
 
-        if (state.InitialAdminPassword is not null)
-        {
-            WriteInitialCredentials(state.InitialAdminPassword);
-        }
+        // Файл-ключ по умолчанию: чтобы администратору было что передать оператору.
+        var defaultKey = EnsureDefaultKeyFile(state);
+        WriteCredentials(state.Auth, state.InitialPassword, defaultKey);
 
         // 3. Антивирусы: обнаружение, инструкция и (по запросу) исключения для Defender.
         //    Делается ДО регистрации и запуска службы: именно запуск службы от SYSTEM
@@ -105,34 +110,6 @@ public static class Installer
 
         // 5. Правила фаервола: TCP для подключений и UDP для поиска серверов в сети.
         AddFirewallRule(state.Config.Port, state.Config.DiscoveryEnabled ? state.Config.DiscoveryPort : 0);
-
-        // 6. Первый файл-ключ, если попросили.
-        if (options.CreateKeyFor is not null)
-        {
-            var keyPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                $"RemoteControl-{SanitizeFileName(options.CreateKeyFor)}.rckey");
-
-            // Адрес в файле-ключе: явно указанный, иначе первый сетевой адрес машины
-            // (127.0.0.1 в ключе для удалённого клиента бесполезен).
-            var keyHost = string.IsNullOrWhiteSpace(options.ServerHost)
-                ? ResolveDefaultHost()
-                : options.ServerHost;
-
-            var (_, envelope) = state.IssueClientKey(options.CreateKeyFor, Permissions.Full,
-                "Выпущен при установке", null, keyHost);
-            KeyFile.Save(envelope, keyPath);
-            Console.WriteLine();
-            Console.WriteLine($"Файл-ключ создан: {keyPath}");
-            Console.WriteLine($"Адрес сервера в ключе: {keyHost}:{state.Config.Port}");
-            if (!string.Equals(keyHost, "127.0.0.1", StringComparison.Ordinal))
-            {
-                Console.WriteLine("Передайте файл администратору вместе с адресом сервера.");
-            }
-            else
-            {
-                Console.WriteLine("Указывайте адрес сервера в клиенте вручную (в ключе записан localhost).");
-            }
-        }
 
         // 7. Запуск службы с проверкой, что она действительно работает.
         Console.WriteLine("Запуск службы…");
@@ -256,7 +233,7 @@ public static class Installer
         return guidePath;
     }
 
-    /// <summary>Первый подходящий адрес сервера для файла-ключа.</summary>
+    /// <summary>Первый подходящий адрес сервера — показывается администратору при установке.</summary>
     private static string ResolveDefaultHost()
     {
         var addresses = ServerState.GetLocalAddresses();
@@ -264,15 +241,54 @@ public static class Installer
         return preferred ?? Environment.MachineName;
     }
 
-    private static void WriteInitialCredentials(string password)
+    /// <summary>
+    /// Убедиться, что в каталоге keys есть хотя бы один файл-ключ: при первой установке
+    /// сервер создаёт его сам, чтобы администратору было что передать оператору.
+    /// </summary>
+    private static string? EnsureDefaultKeyFile(ServerState state)
+    {
+        if (state.KeyFiles.List().Count > 0)
+        {
+            return null;
+        }
+
+        var path = state.KeyFiles.Generate("key-default.bin");
+        Log.Info($"Создан файл-ключ по умолчанию: {path}", nameof(Installer));
+        return path;
+    }
+
+    private static void WriteCredentials(AuthPolicy policy, string? initialPassword, string? keyPath)
     {
         Console.WriteLine();
         Console.WriteLine("┌──────────────────────────────────────────────────────────────┐");
-        Console.WriteLine("│ СОЗДАНА УЧЁТНАЯ ЗАПИСЬ АДМИНИСТРАТОРА                        │");
-        Console.WriteLine("│ Логин:  admin                                                │");
-        Console.WriteLine($"│ Пароль: {password,-52}│");
-        Console.WriteLine("│ Сохраните пароль — он больше не будет показан.               │");
-        Console.WriteLine("│ Рекомендуется вход по файлу-ключу (.rckey), а не по паролю.   │");
+        Console.WriteLine("│ СПОСОБЫ ВХОДА                                               │");
+        Console.WriteLine("├──────────────────────────────────────────────────────────────┤");
+
+        if (initialPassword is not null)
+        {
+            Console.WriteLine($"│ Пароль сервера: {initialPassword,-45}│");
+            Console.WriteLine("│ Сохраните пароль — он больше не будет показан.               │");
+            Console.WriteLine("│ Сменить: RemoteControl.Server.exe --set-password             │");
+        }
+        else if (policy.HasServerPassword)
+        {
+            Console.WriteLine("│ Пароль сервера: задан ранее (--set-password для смены)        │");
+        }
+        else
+        {
+            Console.WriteLine("│ Пароль сервера: не задан                                      │");
+        }
+
+        Console.WriteLine("│                                                              │");
+        Console.WriteLine("│ Файл-ключ: любой файл 32…256 байт в каталоге                 │");
+        Console.WriteLine($"│   {RcPaths.ServerKeysDirectory,-58}│");
+        if (keyPath is not null)
+        {
+            Console.WriteLine($"│   создан: {Path.GetFileName(keyPath),-51}│");
+        }
+
+        Console.WriteLine("│                                                              │");
+        Console.WriteLine("│ Учётная запись ПК: логин/пароль администратора самого сервера │");
         Console.WriteLine("└──────────────────────────────────────────────────────────────┘");
         Console.WriteLine();
     }
@@ -358,8 +374,16 @@ public static class Installer
                 ? $"  Поиск в сети (UDP): {state.Config.DiscoveryPort}"
                 : "  Поиск в сети: отключён");
             Console.WriteLine($"  Сертификат: {state.ServerCertificate.Thumbprint}");
-            Console.WriteLine($"  Пользователей: {state.Auth.Users.Count}");
-            Console.WriteLine($"  Отозванных сертификатов: {state.Auth.RevokedThumbprints.Count}");
+            Console.WriteLine("  Способы входа: " + (state.Auth.EnabledAuthModes() is { Count: > 0 } modes
+                ? string.Join(", ", modes.Select(mode => mode switch
+                {
+                    AuthModes.ServerPassword => "пароль сервера",
+                    AuthModes.KeyFile => "файл-ключ",
+                    AuthModes.WindowsAccount => "учётная запись ПК",
+                    _ => mode,
+                }))
+                : "запрещены все"));
+            Console.WriteLine($"  Файлов-ключей: {state.KeyFiles.List().Count} ({RcPaths.ServerKeysDirectory})");
             Console.WriteLine($"  Каталог данных: {RcPaths.ServerRoot}");
             state.Dispose();
         }
@@ -453,73 +477,101 @@ public static class Installer
         return automated || detected.Count == 0 ? 0 : 1;
     }
 
-    public static int CreateKey(string displayName, Permissions permissions, string? host, string? output,
-        int validDays, string? comment)
+    /// <summary>
+    /// Создать новый файл-ключ в каталоге keys сервера. Ключ — просто случайные байты
+    /// (по умолчанию 64…128); при необходимости копия сохраняется по указанному пути,
+    /// чтобы передать её оператору.
+    /// </summary>
+    public static int NewKeyFile(string? output, int? bytes)
     {
-        var state = ServerState.Load(createIfMissing: false);
+        ServerState state;
         try
         {
-            var expires = validDays > 0 ? DateTimeOffset.UtcNow.AddDays(validDays) : (DateTimeOffset?)null;
-            var (certificate, envelope) = state.IssueClientKey(displayName, permissions, comment, expires,
-                string.IsNullOrWhiteSpace(host) ? ResolveDefaultHost() : host);
-
-            var path = output ?? Path.Combine(Environment.CurrentDirectory,
-                $"RemoteControl-{SanitizeFileName(displayName)}.rckey");
-            KeyFile.Save(envelope, path);
-
-            Console.WriteLine($"Файл-ключ создан: {Path.GetFullPath(path)}");
-            Console.WriteLine($"  Клиент:      {displayName} ({envelope.KeyId})");
-            Console.WriteLine($"  Права:       {envelope.Permissions}");
-            Console.WriteLine($"  Действителен до: {envelope.ExpiresUtc ?? "бессрочно"}");
-            Console.WriteLine($"  Сервер:      {envelope.ServerHost}:{envelope.ServerPort}");
-            Console.WriteLine($"  Отпечаток:   {envelope.ClientCertificateThumbprint}");
-            certificate.Dispose();
-            return 0;
+            state = ServerState.Load(createIfMissing: false);
         }
-        finally
+        catch (Exception ex)
         {
-            state.Dispose();
+            Console.Error.WriteLine($"Сервер не установлен или состояние недоступно: {ex.Message}");
+            return 4;
         }
-    }
 
-    public static int CreateUser(string userName, Permissions permissions, string? password)
-    {
-        var state = ServerState.Load(createIfMissing: false);
         try
         {
-            var existing = state.Auth.Users.FirstOrDefault(u =>
-                string.Equals(u.UserName, userName, StringComparison.OrdinalIgnoreCase));
+            var path = state.KeyFiles.Generate(bytes: bytes);
+            var size = new FileInfo(path).Length;
+            Console.WriteLine($"Файл-ключ создан: {path}");
+            Console.WriteLine($"  Размер: {size} байт");
+            Console.WriteLine($"  Допустимый диапазон: {KeyFileStore.MinBytes}…{KeyFileStore.MaxBytes} байт");
 
-            var generated = password is null;
-            var actual = password ?? PasswordHasher.Generate(20);
-
-            if (existing is null)
+            if (!string.IsNullOrWhiteSpace(output))
             {
-                state.Auth.Users.Add(new UserRecord
+                try
                 {
-                    UserName = userName,
-                    PasswordHash = PasswordHasher.Hash(actual),
-                    Permissions = permissions,
-                    Enabled = true,
-                });
-            }
-            else
-            {
-                existing.PasswordHash = PasswordHasher.Hash(actual);
-                existing.Permissions = permissions;
-                existing.Enabled = true;
+                    var target = Path.GetFullPath(output!);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(path, target, overwrite: true);
+                    Console.WriteLine($"  Копия для оператора: {target}");
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"Не удалось сохранить копию: {ex.Message}");
+                    return 6;
+                }
             }
 
-            state.Save();
-            Console.WriteLine($"Учётная запись «{userName}» {(existing is null ? "создана" : "обновлена")}.");
-            Console.WriteLine($"  Права: {permissions}");
-            if (generated)
+            Console.WriteLine("Передайте файл оператору целиком — содержимое и есть ключ.");
+            return 0;
+        }
+        finally
+        {
+            state.Dispose();
+        }
+    }
+
+    /// <summary>Список действительных файлов-ключей на сервере.</summary>
+    public static int ListKeys()
+    {
+        ServerState state;
+        try
+        {
+            state = ServerState.Load(createIfMissing: false);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Сервер не установлен или состояние недоступно: {ex.Message}");
+            return 4;
+        }
+
+        try
+        {
+            var keys = state.KeyFiles.List();
+            Console.WriteLine($"Каталог файлов-ключей: {RcPaths.ServerKeysDirectory}");
+            if (keys.Count == 0)
             {
-                Console.WriteLine($"  Пароль: {actual}");
+                Console.WriteLine("Действительных файлов-ключей нет. Создайте: --new-key");
+                return 1;
             }
-            else
+
+            foreach (var key in keys.OrderBy(k => k.FileName, StringComparer.OrdinalIgnoreCase))
             {
-                Console.WriteLine("  Пароль: задан пользователем");
+                Console.WriteLine($"  {key.FileName} — {key.Length} байт");
+            }
+
+            var ignored = 0;
+            try
+            {
+                ignored = Directory.EnumerateFiles(RcPaths.ServerKeysDirectory)
+                    .Count(path => !KeyFileStore.IsAcceptableSize(new FileInfo(path).Length));
+            }
+            catch
+            {
+                // ignore
+            }
+
+            if (ignored > 0)
+            {
+                Console.WriteLine($"Игнорируется файлов неподходящего размера: {ignored} " +
+                                  $"(нужно {KeyFileStore.MinBytes}…{KeyFileStore.MaxBytes} байт).");
             }
 
             return 0;
@@ -530,21 +582,93 @@ public static class Installer
         }
     }
 
-    public static int RevokeCertificate(string thumbprintOrKeyFile)
+    /// <summary>Удалить файл-ключ из каталога сервера (он сразу перестаёт действовать).</summary>
+    public static int RemoveKeyFile(string nameOrPath)
     {
-        var state = ServerState.Load(createIfMissing: false);
+        ServerState state;
         try
         {
-            string thumbprint = thumbprintOrKeyFile;
-            if (File.Exists(thumbprintOrKeyFile))
+            state = ServerState.Load(createIfMissing: false);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Сервер не установлен или состояние недоступно: {ex.Message}");
+            return 4;
+        }
+
+        try
+        {
+            var candidate = Path.IsPathRooted(nameOrPath)
+                ? nameOrPath
+                : Path.Combine(RcPaths.ServerKeysDirectory, nameOrPath);
+            if (!File.Exists(candidate))
             {
-                var envelope = KeyFile.Load(thumbprintOrKeyFile);
-                thumbprint = envelope.ClientCertificateThumbprint;
+                // Возможно, передан путь к копии у оператора — ищем файл с таким же содержимым.
+                if (File.Exists(nameOrPath))
+                {
+                    var data = File.ReadAllBytes(nameOrPath);
+                    var match = state.KeyFiles.List().FirstOrDefault(entry =>
+                        File.Exists(entry.Path) &&
+                        File.ReadAllBytes(entry.Path).AsSpan().SequenceEqual(data));
+                    if (match is not null)
+                    {
+                        candidate = match.Path;
+                    }
+                }
             }
 
-            state.Auth.Revoke(thumbprint);
+            if (!File.Exists(candidate))
+            {
+                Console.Error.WriteLine($"Файл-ключ не найден: {nameOrPath}");
+                return 1;
+            }
+
+            File.Delete(candidate);
+            Console.WriteLine($"Файл-ключ удалён: {Path.GetFileName(candidate)}");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Не удалось удалить файл-ключ: {ex.Message}");
+            return 6;
+        }
+        finally
+        {
+            state.Dispose();
+        }
+    }
+
+    /// <summary>Задать пароль сервера. Без --password пароль генерируется и показывается один раз.</summary>
+    public static int SetPassword(string? password)
+    {
+        ServerState state;
+        try
+        {
+            state = ServerState.Load(createIfMissing: false);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Сервер не установлен или состояние недоступно: {ex.Message}");
+            return 4;
+        }
+
+        try
+        {
+            var generated = string.IsNullOrWhiteSpace(password);
+            var actual = generated ? PasswordHasher.Generate(20) : password!;
+            if (actual.Length < 8)
+            {
+                Console.Error.WriteLine("Пароль слишком короткий: нужно не менее 8 символов.");
+                return 2;
+            }
+
+            state.Auth.SetServerPassword(actual);
             state.Save();
-            Console.WriteLine($"Сертификат отозван: {thumbprint}");
+
+            Console.WriteLine(generated
+                ? $"Пароль сервера создан: {actual}"
+                : "Пароль сервера обновлён.");
+            Console.WriteLine("Действует сразу после перезапуска службы (или следующего подключения).");
             return 0;
         }
         finally
@@ -677,9 +801,8 @@ public sealed class InstallOptions
     /// <summary>Добавить исключения Microsoft Defender (поддерживаемый API).</summary>
     public bool AddExclusions { get; set; }
 
-    /// <summary>Адрес сервера, который записывается в автоматически выпущенный файл-ключ.</summary>
-    public string? ServerHost { get; set; }
+    /// <summary>Пароль сервера: если не задан, установщик сгенерирует и покажет его.</summary>
+    public string? Password { get; set; }
 
     public List<string> HostNames { get; } = [];
-    public string? CreateKeyFor { get; set; }
 }

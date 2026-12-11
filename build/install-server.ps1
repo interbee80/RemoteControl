@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Установка службы RemoteControl Server с автоматическим запуском от имени SYSTEM.
 
@@ -34,11 +34,8 @@ param(
     # Дополнительные имена/IP сервера для сертификата (SAN).
     [string[]]$HostNames = @(),
 
-    # Если указано — сразу создаётся файл-ключ .rckey для оператора.
-    [string]$OperatorName,
-
-    # Адрес сервера, который будет записан в файл-ключ (иначе первый сетевой адрес).
-    [string]$ServerHost,
+    # Пароль сервера для входа клиентов (не указан — будет сгенерирован и напечатан).
+    [string]$ServerPassword,
 
     # Добавить исключения Microsoft Defender (только для Defender; остальные — вручную).
     [switch]$AddAntivirusExclusions
@@ -86,8 +83,7 @@ $arguments = @('--install', '--port', $Port, '--discovery-port', $DiscoveryPort)
 if ($NoDiscovery) { $arguments += '--no-discovery' }
 if ($AddAntivirusExclusions) { $arguments += '--exclusions' }
 foreach ($name in $HostNames) { $arguments += @('--hostname', $name) }
-if ($OperatorName) { $arguments += @('--key-for', $OperatorName) }
-if ($ServerHost) { $arguments += @('--host', $ServerHost) }
+if ($ServerPassword) { $arguments += @('--password', $ServerPassword) }
 
 Write-Host "Установка службы RemoteControl (TCP $Port, UDP $DiscoveryPort)…" -ForegroundColor Cyan
 & $serverExe @arguments
@@ -100,7 +96,7 @@ $running = $service -and $service.Status -eq 'Running'
 Write-Host ''
 if ($running) {
     Write-Host 'Служба установлена и работает.' -ForegroundColor Green
-    Write-Host 'Файл-ключ для подключения создаётся командой: .\make-key.ps1 -Name "Оператор"' -ForegroundColor Gray
+    Write-Host 'Дополнительный файл-ключ для оператора: .\make-key.ps1' -ForegroundColor Gray
     exit 0
 }
 

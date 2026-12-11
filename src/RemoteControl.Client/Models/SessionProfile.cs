@@ -11,19 +11,17 @@ public sealed class SessionProfile
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 7443;
 
-    /// <summary>"keyfile" или "password".</summary>
-    public string AuthMode { get; set; } = "keyfile";
+    /// <summary>"server-password", "keyfile" или "windows".</summary>
+    public string AuthMode { get; set; } = "server-password";
 
-    /// <summary>Идентификатор импортированного файла-ключа.</summary>
-    public string? KeyId { get; set; }
+    /// <summary>Путь к файлу-ключу (режим «файл-ключ»); содержимое читается при подключении.</summary>
+    public string? KeyFilePath { get; set; }
 
+    /// <summary>Логин учётной записи Windows на сервере (режим «учётная запись»).</summary>
     public string? UserName { get; set; }
 
-    /// <summary>Пароль, зашифрованный DPAPI (base64). Пусто — спрашивать каждый раз.</summary>
+    /// <summary>Пароль (сервера или учётной записи), зашифрованный DPAPI. Пусто — спрашивать каждый раз.</summary>
     public string? ProtectedPassword { get; set; }
-
-    /// <summary>Пароль файла-ключа, зашифрованный DPAPI (base64).</summary>
-    public string? ProtectedKeyPassword { get; set; }
 
     public string? Group { get; set; }
     public string? Notes { get; set; }
@@ -57,7 +55,12 @@ public sealed class SessionProfile
                 System.Globalization.DateTimeStyles.RoundtripKind, out var when)
                 ? when.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
                 : "не подключались";
-            var auth = AuthMode == "password" ? "пароль" : "ключ";
+            var auth = AuthMode switch
+            {
+                "keyfile" => "файл-ключ",
+                "windows" => "учётная запись ПК",
+                _ => "пароль сервера",
+            };
             return $"{Address} · {auth} · {last}";
         }
     }

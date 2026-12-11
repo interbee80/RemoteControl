@@ -10,8 +10,8 @@ using RemoteControl.Server.Config;
 namespace RemoteControl.Server;
 
 /// <summary>
-/// Долговременное состояние сервера: настройки, политика доступа и ключевые сертификаты
-/// (собственный УЦ + сертификат сервера). Все секреты на диске защищены DPAPI (machine scope).
+/// Долговременное состояние сервера: настройки, политика доступа и самоподписанный
+/// сертификат для TLS. Секреты на диске защищены DPAPI (machine scope).
 /// </summary>
 public sealed class ServerState : IDisposable
 {
@@ -21,11 +21,13 @@ public sealed class ServerState : IDisposable
 
     public required ServerConfig Config { get; init; }
     public required AuthPolicy Auth { get; init; }
-    public required X509Certificate2 CaCertificate { get; init; }
     public required X509Certificate2 ServerCertificate { get; init; }
 
-    /// <summary>Пароль администратора, созданный при первой инициализации (показывается один раз).</summary>
-    public string? InitialAdminPassword { get; private set; }
+    /// <summary>Пароль, созданный при первой инициализации (показывается один раз).</summary>
+    public string? InitialPassword { get; private set; }
+
+    /// <summary>Каталог файлов-ключей сервера.</summary>
+    public KeyFileStore KeyFiles => Auth.KeyFiles;
 
     /// <summary>Создан ли сервер этим вызовом (первый запуск).</summary>
     public bool WasCreated { get; private set; }
@@ -35,20 +37,18 @@ public sealed class ServerState : IDisposable
         RcPaths.EnsureServerLayout();
 
         var config = LoadOrCreateConfig(createIfMissing, out var configCreated);
-        var (ca, server) = LoadOrCreateCertificates(config, createIfMissing, out var certsCreated);
         var (auth, initialPassword, authCreated) = LoadOrCreateAuthPolicy(createIfMissing);
+        var (serverCertificate, certsCreated) = LoadOrCreateServerCertificate(config, createIfMissing);
 
         var state = new ServerState
         {
             Config = config,
             Auth = auth,
-            CaCertificate = ca,
-            ServerCertificate = server,
-            InitialAdminPassword = initialPassword,
+            ServerCertificate = serverCertificate,
+            InitialPassword = initialPassword,
         };
-        state.WasCreated = configCreated || certsCreated || authCreated;
+        state.WasCreated = configCreated || authCreated || certsCreated;
 
-        state.ApplyCertificateDefaults();
         if (state.WasCreated)
         {
             state.Save();
@@ -92,58 +92,46 @@ public sealed class ServerState : IDisposable
         return fresh;
     }
 
-    private static (X509Certificate2 Ca, X509Certificate2 Server) LoadOrCreateCertificates(ServerConfig config,
-        bool createIfMissing, out bool created)
+    private static (X509Certificate2 Certificate, bool Created) LoadOrCreateServerCertificate(ServerConfig config,
+        bool createIfMissing)
     {
-        created = false;
-
-        if (File.Exists(RcPaths.CaPfxFile) && File.Exists(RcPaths.ServerPfxFile))
+        if (File.Exists(RcPaths.ServerPfxFile))
         {
             try
             {
-                var caPassword = ReadSecret(RcPaths.CaSecretFile);
-                var serverPassword = ReadSecret(RcPaths.ServerSecretFile);
-                var ca = CertificateFactory.LoadPfxForTls(File.ReadAllBytes(RcPaths.CaPfxFile), caPassword,
-                    machineKeySet: true);
-                var server = CertificateFactory.LoadPfxForTls(File.ReadAllBytes(RcPaths.ServerPfxFile),
-                    serverPassword, machineKeySet: true);
-                Log.Info($"Загружены сертификаты: УЦ {CertificateFactory.Thumbprint(ca)[..16]}…, " +
-                         $"сервер {CertificateFactory.Thumbprint(server)[..16]}…", nameof(ServerState));
-                return (ca, server);
+                var password = ReadSecret(RcPaths.ServerSecretFile);
+                var certificate = CertificateFactory.LoadPfxForTls(File.ReadAllBytes(RcPaths.ServerPfxFile),
+                    password, machineKeySet: true);
+                Log.Info($"Загружен сертификат сервера {CertificateFactory.Thumbprint(certificate)[..16]}…",
+                    nameof(ServerState));
+                return (certificate, false);
             }
             catch (Exception ex)
             {
                 if (!createIfMissing)
                 {
-                    throw new InvalidOperationException("Не удалось загрузить сертификаты сервера: " + ex.Message, ex);
+                    throw new InvalidOperationException("Не удалось загрузить сертификат сервера: " + ex.Message, ex);
                 }
 
-                Log.Error($"Сертификаты повреждены ({ex.Message}), выпускаю новые.", nameof(ServerState));
+                Log.Error($"Сертификат повреждён ({ex.Message}), создаю новый.", nameof(ServerState));
             }
         }
 
         if (!createIfMissing)
         {
-            throw new FileNotFoundException("Сертификаты сервера не созданы.", RcPaths.CaPfxFile);
+            throw new FileNotFoundException("Сертификат сервера не создан.", RcPaths.ServerPfxFile);
         }
 
-        created = true;
-        var options = new CertificateOptions();
-        var rootName = $"{config.ServerName} RemoteControl Root CA";
-        var caCertificate = CertificateFactory.CreateRootAuthority(rootName, options);
-
         var hosts = new List<string>(config.HostNames) { config.ServerName, Environment.MachineName };
-        var serverCertificate = CertificateFactory.CreateServerCertificate(caCertificate, hosts, options,
-            $"{config.ServerName} RemoteControl Server");
+        var options = new CertificateOptions();
+        var serverCertificate = CertificateFactory.CreateSelfSignedServer(
+            $"{config.ServerName} RemoteControl Server", hosts.Distinct(), options);
+        SaveServerCertificate(serverCertificate);
 
-        SaveCertificate(caCertificate, RcPaths.CaPfxFile, RcPaths.CaSecretFile);
-        SaveCertificate(serverCertificate, RcPaths.ServerPfxFile, RcPaths.ServerSecretFile);
-        File.WriteAllText(RcPaths.ServerCertPemFile, CertificateFactory.ExportPem(caCertificate), new UTF8Encoding(false));
+        Log.Info($"Создан самоподписанный сертификат сервера (SAN: {string.Join(", ", hosts.Distinct())}).",
+            nameof(ServerState));
 
-        Log.Info($"Выпущен корневой УЦ «{rootName}» и сертификат сервера " +
-                 $"(SAN: {string.Join(", ", hosts.Distinct())}).", nameof(ServerState));
-
-        return (caCertificate, serverCertificate);
+        return (serverCertificate, true);
     }
 
     private static (AuthPolicy Policy, string? InitialPassword, bool Created) LoadOrCreateAuthPolicy(bool createIfMissing)
@@ -156,6 +144,17 @@ public sealed class ServerState : IDisposable
                     File.ReadAllText(RcPaths.ServerAuthFile, Encoding.UTF8), RcJson.Options);
                 if (policy is not null)
                 {
+                    // Политика из прежней версии (или правленный вручную auth.json) может быть
+                    // без пароля сервера — тогда вход по паролю просто не работал бы.
+                    if (policy.AllowServerPassword && !policy.HasServerPassword)
+                    {
+                        var generated = PasswordHasher.Generate(20);
+                        policy.SetServerPassword(generated);
+                        Log.Warn($"Пароль сервера не был задан — создан новый: {generated}. " +
+                                 "Смените его командой --set-password.", nameof(ServerState));
+                        return (policy, generated, true);
+                    }
+
                     return (policy, null, false);
                 }
             }
@@ -171,22 +170,7 @@ public sealed class ServerState : IDisposable
         }
 
         var fresh = AuthPolicy.CreateDefault();
-        return (fresh, fresh.InitialAdminPassword, true);
-    }
-
-    /// <summary>Согласование флагов сертификата клиента и политики.</summary>
-    private void ApplyCertificateDefaults()
-    {
-        if (Auth.RequireCertificate)
-        {
-            Config.RequireClientCertificate = true;
-        }
-
-        if (!Auth.AllowKeyFileAuth && Auth.AllowPasswordAuth && !Auth.RequireCertificate)
-        {
-            // Чистый вход по паролю: клиент может не иметь сертификата.
-            Config.RequireClientCertificate = false;
-        }
+        return (fresh, fresh.InitialPassword, true);
     }
 
     public void Save()
@@ -205,6 +189,7 @@ public sealed class ServerState : IDisposable
         }
     }
 
+    /// <summary>Перечитать политику доступа (пароль, разрешённые способы входа) без перезапуска.</summary>
     public void ReloadPolicy()
     {
         try
@@ -216,20 +201,21 @@ public sealed class ServerState : IDisposable
 
             var policy = System.Text.Json.JsonSerializer.Deserialize<AuthPolicy>(
                 File.ReadAllText(RcPaths.ServerAuthFile, Encoding.UTF8), RcJson.Options);
-            if (policy is not null)
+            if (policy is null)
             {
-                Auth.Users = policy.Users;
-                Auth.RevokedThumbprints = policy.RevokedThumbprints;
-                Auth.AllowedClientIds = policy.AllowedClientIds;
-                Auth.AllowPasswordAuth = policy.AllowPasswordAuth;
-                Auth.AllowKeyFileAuth = policy.AllowKeyFileAuth;
-                Auth.RequireCertificate = policy.RequireCertificate;
-                Auth.MaxPermissions = policy.MaxPermissions;
-                Auth.MaxConnections = policy.MaxConnections;
-                Auth.MaxFailedAttempts = policy.MaxFailedAttempts;
-                Auth.LockoutMinutes = policy.LockoutMinutes;
-                Log.Info("Политика доступа перезагружена.", nameof(ServerState));
+                return;
             }
+
+            Auth.ServerPasswordHash = policy.ServerPasswordHash;
+            Auth.AllowServerPassword = policy.AllowServerPassword;
+            Auth.AllowKeyFile = policy.AllowKeyFile;
+            Auth.AllowWindowsAccount = policy.AllowWindowsAccount;
+            Auth.MaxPermissions = policy.MaxPermissions;
+            Auth.MaxConnections = policy.MaxConnections;
+            Auth.MaxFailedAttempts = policy.MaxFailedAttempts;
+            Auth.LockoutMinutes = policy.LockoutMinutes;
+            Auth.AllowWhenNoInteractiveUser = policy.AllowWhenNoInteractiveUser;
+            Log.Info("Политика доступа перезагружена.", nameof(ServerState));
         }
         catch (Exception ex)
         {
@@ -237,31 +223,15 @@ public sealed class ServerState : IDisposable
         }
     }
 
-    /// <summary>Выпуск клиентского сертификата и файла-ключа для передачи администратору.</summary>
-    public (X509Certificate2 Certificate, KeyFileEnvelope Envelope) IssueClientKey(string displayName,
-        Permissions permissions, string? comment, DateTimeOffset? expires, string serverHost)
-    {
-        var clientId = "client-" + Guid.NewGuid().ToString("N")[..12];
-        var data = CertificateFactory.CreateClientCertificate(CaCertificate, clientId, displayName,
-            permissions & Auth.MaxPermissions);
-
-        var envelope = KeyFile.Build(CaCertificate, data.Certificate, clientId, displayName,
-            permissions & Auth.MaxPermissions, serverHost, Config.Port, Config.ServerName, ServerCertificate,
-            comment, expires, Config.DefaultQuality);
-
-        return (data.Certificate, envelope);
-    }
-
-    private static void SaveCertificate(X509Certificate2 certificate, string pfxPath, string secretPath)
+    private static void SaveServerCertificate(X509Certificate2 certificate)
     {
         var password = PasswordHasher.Generate(32);
-        var pfx = CertificateFactory.ExportPfx(certificate, password);
-        File.WriteAllBytes(pfxPath, pfx);
+        File.WriteAllBytes(RcPaths.ServerPfxFile, CertificateFactory.ExportPfx(certificate, password));
 
         var secret = Dpapi.Protect(Encoding.UTF8.GetBytes(password), machineScope: true);
-        File.WriteAllBytes(secretPath, secret);
-        TryRestrictAcl(pfxPath);
-        TryRestrictAcl(secretPath);
+        File.WriteAllBytes(RcPaths.ServerSecretFile, secret);
+        TryRestrictAcl(RcPaths.ServerPfxFile);
+        TryRestrictAcl(RcPaths.ServerSecretFile);
     }
 
     private static string ReadSecret(string secretPath)
@@ -327,9 +297,5 @@ public sealed class ServerState : IDisposable
         return result;
     }
 
-    public void Dispose()
-    {
-        CaCertificate.Dispose();
-        ServerCertificate.Dispose();
-    }
+    public void Dispose() => ServerCertificate.Dispose();
 }

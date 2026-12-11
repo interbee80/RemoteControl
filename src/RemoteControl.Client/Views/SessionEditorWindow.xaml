@@ -27,28 +27,34 @@
 
         <TextBlock Text="Способ входа" Style="{StaticResource Caption}" />
         <ComboBox x:Name="AuthModeCombo" SelectionChanged="OnAuthModeChanged">
-            <ComboBoxItem Content="Файл-ключ (.rckey) — рекомендуется" Tag="keyfile" />
-            <ComboBoxItem Content="Логин и пароль" Tag="password" />
+            <ComboBoxItem Content="Пароль сервера (задан при установке)" Tag="server-password" />
+            <ComboBoxItem Content="Файл-ключ (файл от администратора)" Tag="keyfile" />
+            <ComboBoxItem Content="Логин/пароль администратора ПК-сервера" Tag="windows" />
         </ComboBox>
 
-        <StackPanel x:Name="KeyPanel">
+        <StackPanel x:Name="KeyPanel" Visibility="Collapsed">
             <TextBlock Text="Файл-ключ" Style="{StaticResource Caption}" />
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <ComboBox Grid.Column="0" x:Name="KeyCombo" DisplayMemberPath="DisplayName"
-                          SelectedValuePath="KeyId" SelectedValue="{Binding KeyId}" />
-                <Button Grid.Column="1" Content="Импорт…" Click="OnImportKey" Margin="6,0,0,8" />
+                <TextBox Grid.Column="0" IsReadOnly="True"
+                         Text="{Binding KeyFilePath, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="Любой файл 32…256 байт, который выдал администратор сервера" />
+                <Button Grid.Column="1" Content="Выбрать…" Click="OnPickKeyFile" Margin="6,0,0,8" />
             </Grid>
-            <TextBlock Text="Пароль файла-ключа запоминается автоматически после первого ввода."
+            <TextBlock Text="Ключ — это просто содержимое файла; пароль для него не нужен."
                        Style="{StaticResource Caption}" Margin="0,-4,0,8" />
         </StackPanel>
 
+        <StackPanel x:Name="AccountPanel" Visibility="Collapsed">
+            <TextBlock Text="Учётная запись на сервере (группа «Администраторы»)" Style="{StaticResource Caption}" />
+            <TextBox Text="{Binding UserName, UpdateSourceTrigger=PropertyChanged}"
+                     ToolTip="Имя локального администратора сервера: user или ПК\user" />
+        </StackPanel>
+
         <StackPanel x:Name="PasswordPanel" Visibility="Collapsed">
-            <TextBlock Text="Логин" Style="{StaticResource Caption}" />
-            <TextBox Text="{Binding UserName, UpdateSourceTrigger=PropertyChanged}" />
             <CheckBox x:Name="SavePasswordCheck" Content="Запомнить пароль (шифруется DPAPI)" IsChecked="True" />
         </StackPanel>
 

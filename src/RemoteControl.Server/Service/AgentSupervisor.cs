@@ -1,4 +1,5 @@
 using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Util;
 using RemoteControl.Core.Win32;
 using RemoteControl.Server.AgentIpc;
 

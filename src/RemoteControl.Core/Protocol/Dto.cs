@@ -1,13 +1,18 @@
 namespace RemoteControl.Core.Protocol;
 
-/// <summary>Режимы аутентификации, которые понимает сервер.</summary>
+/// <summary>Способы входа, которые понимает сервер. Все три — без сертификатов.</summary>
 public static class AuthModes
 {
-    /// <summary>Клиент предъявляет клиентский сертификат из файла-ключа .rckey.</summary>
+    /// <summary>Пароль сервера, заданный при установке (или сгенерированный установщиком).</summary>
+    public const string ServerPassword = "server-password";
+
+    /// <summary>Файл-ключ: произвольные байты 32…256, копия файла лежит в папке keys сервера.</summary>
     public const string KeyFile = "keyfile";
 
-    /// <summary>Клиент предъявляет логин/пароль (PBKDF2-хеш на сервере).</summary>
-    public const string Password = "password";
+    /// <summary>Учётная запись Windows на сервере, входящая в группу «Администраторы».</summary>
+    public const string WindowsAccount = "windows";
+
+    public static readonly string[] All = [ServerPassword, KeyFile, WindowsAccount];
 }
 
 /// <summary>
@@ -39,17 +44,22 @@ public sealed class ClientHelloDto
     public int ProtocolVersion { get; set; } = RcJson.ProtocolVersion;
     public string ClientName { get; set; } = string.Empty;
     public string ClientId { get; set; } = string.Empty;
-    public string AuthMode { get; set; } = AuthModes.KeyFile;
-    public string? UserName { get; set; }
+    public string AuthMode { get; set; } = AuthModes.ServerPassword;
+
+    /// <summary>Пароль сервера (режим «пароль») или пароль учётной записи ПК (режим «учётная запись»).</summary>
     public string? Password { get; set; }
-    public string? ClientCertThumbprint { get; set; }
+
+    /// <summary>Логин учётной записи Windows на сервере (режим «учётная запись»).</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>Содержимое выбранного файла-ключа в base64 (режим «файл-ключ»).</summary>
+    public string? KeyFileBytesBase64 { get; set; }
+
     public PermissionSet? RequestedPermissions { get; set; }
     public bool WantsSystemAudio { get; set; }
     public bool WantsMicrophone { get; set; }
     public string? ClientVersion { get; set; }
     public string? OsVersion { get; set; }
-    public string? KeyId { get; set; }
-    public string? Comment { get; set; }
 }
 
 /// <summary>Сериализуемый набор прав (для .rckey и конфигурации).</summary>
@@ -77,7 +87,6 @@ public sealed class ServerHelloDto
     public string ServerVersion { get; set; } = string.Empty;
     public string ServerId { get; set; } = string.Empty;
     public string SessionId { get; set; } = string.Empty;
-    public string ServerCertThumbprint { get; set; } = string.Empty;
     public Permissions Permissions { get; set; }
     public int RemoteSessionId { get; set; } = -1;
     public string? ConsoleUser { get; set; }
@@ -87,7 +96,10 @@ public sealed class ServerHelloDto
     public QualityProfileDto? Quality { get; set; }
     public AudioOptionsDto? Audio { get; set; }
     public DeviceStateDto? Devices { get; set; }
-    public bool PasswordAuthAllowed { get; set; }
+
+    /// <summary>Способы входа, разрешённые политикой сервера.</summary>
+    public List<string> AllowedAuthModes { get; set; } = [];
+
     public string? ServerTimeUtc { get; set; }
 }
 

@@ -59,13 +59,22 @@ public static class AgentPipe
         var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
 
+        // Владельцем канала делаем SYSTEM только если процесс вправе это сделать:
+        // иначе создание падает с ERROR_INVALID_OWNER («идентификатор безопасности не может
+        // быть назначен владельцем»), и агент не может подключиться вообще.
         try
         {
-            security.SetOwner(system);
+            var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            var isElevated = new System.Security.Principal.WindowsPrincipal(identity)
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            if (isElevated)
+            {
+                security.SetOwner(system);
+            }
         }
         catch
         {
-            // Не администратор — владельцем остаётся создатель канала; для доступа это не нужно.
+            // не администратор — владельцем останется создатель канала, доступа это не меняет
         }
 
         security.SetAccessRuleProtection(true, false);

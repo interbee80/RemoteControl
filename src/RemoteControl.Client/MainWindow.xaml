@@ -67,11 +67,7 @@
                     <Button Content="🔍  Поиск серверов в сети" Command="{Binding FindServersCommand}"
                             Margin="0,0,0,6"
                             ToolTip="Широковещательный UDP-запрос: найти серверы RemoteControl в локальной сети и создать сеансы" />
-                    <UniformGrid Columns="2">
-                        <Button Content="Импорт ключа…" Command="{Binding ImportKeyCommand}" Margin="0,0,3,0" />
-                        <Button Content="Ключи…" Command="{Binding ManageKeysCommand}" Margin="3,0,0,0" />
-                    </UniformGrid>
-                    <Button Content="Открыть журнал" Command="{Binding OpenLogsCommand}" Margin="0,6,0,0" />
+                    <Button Content="Открыть журнал" Command="{Binding OpenLogsCommand}" Margin="0,0,0,6" />
                     <TextBlock Text="{Binding StatusLine}" Style="{StaticResource Caption}"
                                TextWrapping="Wrap" Margin="0,8,0,0" />
                 </StackPanel>

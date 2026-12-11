@@ -33,22 +33,32 @@
 
 ## 2. Рукопожатие
 
-1. Сервер отвечает на TLS-соединение; клиентский сертификат проверяется цепочкой к УЦ.
+1. Клиент открывает TLS-соединение. Клиентский сертификат не используется; сервер
+   предъявляет свой самоподписанный сертификат только для шифрования, клиент его не проверяет.
 2. Клиент отправляет `ClientHello` (первое сообщение **обязательно** этого типа).
-3. Сервер проверяет версию протокола, режим (`keyfile` / `password`), политику, отзывы и
-   возвращает `ServerHello` с `Accepted`, правами, идентификатором сеанса, сведениями об
-   экране, качеством, звуком и состоянием устройств.
+3. Сервер проверяет версию протокола, способ входа (`server-password` / `keyfile` /
+   `windows`), политику и ограничение перебора, затем возвращает `ServerHello` с
+   `Accepted`, правами, идентификатором сеанса, сведениями об экране, качеством, звуком
+   и состоянием устройств.
 4. При отказе `ServerHello.Accepted = false`, заполнены `ErrorCode`/`ErrorText`, затем
    `Disconnect`.
 
 `ClientHelloDto` (сокращённо): `protocolVersion`, `clientName`, `clientId`, `authMode`,
-`userName`, `password`, `clientCertThumbprint`, `wantsSystemAudio`, `wantsMicrophone`,
-`keyId`, `clientVersion`, `osVersion`.
+`userName`, `password`, `keyFileBytesBase64`, `wantsSystemAudio`, `wantsMicrophone`,
+`clientVersion`, `osVersion`.
+
+Как заполняются поля по способу входа:
+
+| `authMode` | Что передаётся |
+|---|---|
+| `server-password` | `password` — пароль сервера, заданный при установке |
+| `keyfile` | `keyFileBytesBase64` — всё содержимое выбранного файла (32…256 байт) |
+| `windows` | `userName` — логин администратора сервера, `password` — его пароль |
 
 `ServerHelloDto`: `accepted`, `errorCode`, `errorText`, `serverName`, `serverVersion`,
-`serverId`, `sessionId`, `serverCertThumbprint`, `permissions`, `remoteSessionId`,
-`consoleUser`, `controllerClientId`, `hasController`, `screen`, `quality`, `audio`,
-`devices`, `passwordAuthAllowed`, `serverTimeUtc`.
+`serverId`, `sessionId`, `permissions`, `remoteSessionId`, `consoleUser`,
+`controllerClientId`, `hasController`, `screen`, `quality`, `audio`, `devices`,
+`allowedAuthModes`, `serverTimeUtc`.
 
 ## 3. RPC
 
@@ -204,7 +214,8 @@ RPC-методы агента: `agent.info`, `agent.ping`, `agent.session.open`,
   "osVersion": "Microsoft Windows NT 10.0.26200.0",
   "keyFileAuthAllowed": true,
   "passwordAuthAllowed": false,
-  "certificateRequired": true,
+  "certificateRequired": false,
+  "allowedAuthModes": ["server-password", "keyfile", "windows"],
   "agentConnected": true,
   "secureDesktopAvailable": true,
   "remoteSessionId": 1,
@@ -222,9 +233,9 @@ RPC-методы агента: `agent.info`, `agent.ping`, `agent.session.open`,
    не отправляются (клиент это никак не увидит).
 3. Частота ответов ограничена (5/с на адрес) — протокол нельзя использовать как усилитель
    трафика.
-4. В ответе нет ни ключей, ни сертификатов, ни учётных данных: только то, что нужно для
-   заполнения профиля подключения. Доверие к серверу всё равно проверяется при TLS-сеансе
-   по закреплённому отпечатку из файла-ключа.
+4. В ответе нет ни ключей, ни учётных данных: только то, что нужно для заполнения профиля
+   подключения. Никакого доверия к серверу из ответа не следует — сама проверка входа
+   выполняется при TLS-сеансе и на уровне протокола.
 5. Один и тот же сервер может ответить с нескольких адресов (несколько интерфейсов) —
    клиент группирует ответы по `machine` + `port` и показывает сервер один раз.
 

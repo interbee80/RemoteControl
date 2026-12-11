@@ -5,8 +5,6 @@ namespace RemoteControl.Client.ViewModels;
 /// <summary>Профиль сеанса в списке (обёртка модели для привязок).</summary>
 public sealed class SessionProfileViewModel : ViewModelBase
 {
-    private string? _keyDisplayName;
-
     public SessionProfileViewModel(SessionProfile model) => Model = model;
 
     public SessionProfile Model { get; }
@@ -66,13 +64,12 @@ public sealed class SessionProfileViewModel : ViewModelBase
 
     public string? LastError => Model.LastError;
 
-    public string? KeyDisplayName
+    public string AuthBadge => Model.AuthMode switch
     {
-        get => _keyDisplayName;
-        set => SetProperty(ref _keyDisplayName, value);
-    }
-
-    public string AuthBadge => Model.AuthMode == "password" ? "ПАРОЛЬ" : "КЛЮЧ";
+        "keyfile" => "КЛЮЧ",
+        "windows" => "УЧ. ЗАПИСЬ",
+        _ => "ПАРОЛЬ",
+    };
 
     public void Refresh() 
     {
