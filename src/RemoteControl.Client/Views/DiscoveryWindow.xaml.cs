@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
+using RemoteControl.Client.Services;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Discovery;
 
@@ -20,6 +21,7 @@ public partial class DiscoveryWindow : Window
     public DiscoveryWindow(int discoveryPort, double timeoutSeconds, bool connectSingle)
     {
         InitializeComponent();
+        WindowChrome.UseDarkTitleBar(this);
 
         ServerList.ItemsSource = _servers;
         PortBox.Text = (discoveryPort is > 0 and < 65536 ? discoveryPort : DiscoveryProtocol.DefaultPort)

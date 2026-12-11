@@ -35,6 +35,15 @@ public sealed class RemoteSurface : FrameworkElement
     /// <summary>Готовое событие ввода (координаты уже нормализованы).</summary>
     public event Action<InputRecord>? InputEvent;
 
+    /// <summary>
+    /// Фон вокруг изображения, когда пропорции кадра не совпадают с окном.
+    /// Цвет приходит из темы (Theme.xaml) через XAML панели сеанса.
+    /// </summary>
+    public Brush LetterboxBrush { get; set; } = new SolidColorBrush(Color.FromRgb(0x10, 0x12, 0x14));
+
+    /// <summary>Цвет подсказки «нет изображения».</summary>
+    public Brush HintBrush { get; set; } = Brushes.Gray;
+
     /// <summary>Признак «растягивать по размеру окна» (иначе — 1:1 с прокруткой).</summary>
     public bool StretchToFit { get; set; } = true;
 
@@ -110,7 +119,7 @@ public sealed class RemoteSurface : FrameworkElement
 
     protected override void OnRender(DrawingContext drawingContext)
     {
-        drawingContext.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x10, 0x12, 0x14)), null,
+        drawingContext.DrawRectangle(LetterboxBrush, null,
             new Rect(0, 0, ActualWidth, ActualHeight));
 
         if (_bitmap is null)
@@ -118,7 +127,7 @@ public sealed class RemoteSurface : FrameworkElement
             _contentRect = Rect.Empty;
             var text = new FormattedText("Нет изображения — подключитесь к сеансу",
                 System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"), 14, Brushes.Gray, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                new Typeface("Segoe UI"), 14, HintBrush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             drawingContext.DrawText(text,
                 new Point((ActualWidth - text.Width) / 2, (ActualHeight - text.Height) / 2));
             return;

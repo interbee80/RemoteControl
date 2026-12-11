@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using RemoteControl.Client.Services;
 
 namespace RemoteControl.Client.Views;
 
@@ -9,6 +10,7 @@ public partial class PasswordPromptWindow : Window
     private PasswordPromptWindow(string title, string prompt, bool showRemember)
     {
         InitializeComponent();
+        WindowChrome.UseDarkTitleBar(this);
         Title = title;
         PromptText.Text = prompt;
         RememberCheck.Visibility = showRemember ? Visibility.Visible : Visibility.Collapsed;

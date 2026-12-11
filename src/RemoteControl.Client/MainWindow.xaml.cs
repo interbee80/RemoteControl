@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using RemoteControl.Client.Services;
 using RemoteControl.Client.ViewModels;
 
 namespace RemoteControl.Client;
@@ -10,6 +11,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        WindowChrome.UseDarkTitleBar(this);
         Loaded += OnLoaded;
     }
 

@@ -1,0 +1,67 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ============================================================
+         Единая тема RemoteControl: здесь живут ВСЕ цвета проекта.
+         Стили (Styles.xaml) и окна берут кисти только отсюда.
+         ============================================================ -->
+
+    <!-- палитра -->
+    <Color x:Key="ColorSurface">#0B0D12</Color>
+    <Color x:Key="ColorWindow">#0F1116</Color>
+    <Color x:Key="ColorPanel">#151821</Color>
+    <Color x:Key="ColorCard">#1B1F28</Color>
+    <Color x:Key="ColorCardHover">#222836</Color>
+    <Color x:Key="ColorCardActive">#2E3646</Color>
+    <Color x:Key="ColorEdge">#2A2F3A</Color>
+    <Color x:Key="ColorText">#E6EAF2</Color>
+    <Color x:Key="ColorTextSecondary">#C9CDD2</Color>
+    <Color x:Key="ColorMuted">#8A93A6</Color>
+    <Color x:Key="ColorDim">#5A6272</Color>
+
+    <!-- затемнение поверх удалённого экрана: ждём подключения / показываем ошибку -->
+    <Color x:Key="ColorOverlay">#CC0B0D12</Color>
+
+    <!-- семантика -->
+    <Color x:Key="ColorAccent">#4F8CFF</Color>
+    <Color x:Key="ColorPrimary">#2B5FD9</Color>
+    <Color x:Key="ColorPrimaryHover">#3D74F0</Color>
+    <Color x:Key="ColorSuccess">#4ADE80</Color>
+    <Color x:Key="ColorWarning">#FBBF24</Color>
+    <Color x:Key="ColorDanger">#F87171</Color>
+    <Color x:Key="ColorUnknown">#64748B</Color>
+    
+    <!-- кисти on/off -->
+    <SolidColorBrush x:Key="OnBrush" Color="{StaticResource ColorSuccess}"/>
+    <SolidColorBrush x:Key="OffBrush" Color="{StaticResource ColorDanger}"/>
+
+    <!-- кисти поверхностей -->
+    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource ColorSurface}"/>
+    <SolidColorBrush x:Key="WindowBrush" Color="{StaticResource ColorWindow}"/>
+    <SolidColorBrush x:Key="PanelBrush" Color="{StaticResource ColorPanel}"/>
+    <SolidColorBrush x:Key="CardBrush" Color="{StaticResource ColorCard}"/>
+    <SolidColorBrush x:Key="CardHoverBrush" Color="{StaticResource ColorCardHover}"/>
+    <SolidColorBrush x:Key="CardActiveBrush" Color="{StaticResource ColorCardActive}"/>
+    <SolidColorBrush x:Key="EdgeBrush" Color="{StaticResource ColorEdge}"/>
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource ColorText}"/>
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource ColorTextSecondary}"/>
+    <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource ColorMuted}"/>
+    <SolidColorBrush x:Key="TextDimBrush" Color="{StaticResource ColorDim}"/>
+    <SolidColorBrush x:Key="OverlayBrush" Color="{StaticResource ColorOverlay}"/>
+
+    <!-- кисти семантики -->
+    <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource ColorAccent}"/>
+    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource ColorPrimary}"/>
+    <SolidColorBrush x:Key="PrimaryHoverBrush" Color="{StaticResource ColorPrimaryHover}"/>
+    <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource ColorSuccess}"/>
+    <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource ColorWarning}"/>
+    <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource ColorDanger}"/>
+    <SolidColorBrush x:Key="UnknownBrush" Color="{StaticResource ColorUnknown}"/>
+
+    <!-- уровни журнала -->
+    <SolidColorBrush x:Key="LogInfoBrush" Color="{StaticResource ColorMuted}"/>
+    <SolidColorBrush x:Key="LogSuccessBrush" Color="{StaticResource ColorSuccess}"/>
+    <SolidColorBrush x:Key="LogWarningBrush" Color="{StaticResource ColorWarning}"/>
+    <SolidColorBrush x:Key="LogErrorBrush" Color="{StaticResource ColorDanger}"/>
+
+</ResourceDictionary>

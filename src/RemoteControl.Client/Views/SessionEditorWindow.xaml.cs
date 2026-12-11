@@ -18,6 +18,7 @@ public partial class SessionEditorWindow : Window
     public SessionEditorWindow(SessionProfile profile, List<KeyEntry> keys, bool isNew)
     {
         InitializeComponent();
+        WindowChrome.UseDarkTitleBar(this);
         _profile = profile;
         _keys = keys;
         DataContext = profile;

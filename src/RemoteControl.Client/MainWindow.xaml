@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:RemoteControl.Client.Views"
         Title="{Binding Title}" Height="820" Width="1400"
+        Background="{StaticResource WindowBrush}"
         WindowStartupLocation="CenterScreen">
     <Grid>
         <Grid.ColumnDefinitions>
@@ -12,7 +13,8 @@
         </Grid.ColumnDefinitions>
 
         <!-- Левая панель: список сохранённых сеансов -->
-        <Border Grid.Column="0" Background="#23272E" BorderBrush="#33383F" BorderThickness="0,0,1,0">
+        <Border Grid.Column="0" Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource EdgeBrush}" BorderThickness="0,0,1,0">
             <Grid Margin="10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -46,13 +48,13 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding Detail}" Foreground="#9AA0A6" FontSize="11" />
-                                    <TextBlock Text="{Binding LastError}" Foreground="#E05B5B" FontSize="11"
+                                    <TextBlock Text="{Binding Detail}" FontSize="11" />
+                                    <TextBlock Text="{Binding LastError}" Foreground="{StaticResource LogErrorBrush}" FontSize="11"
                                                TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
-                                <Border Grid.Column="1" Background="#2F3844" CornerRadius="3" Padding="5,1"
+                                <Border Grid.Column="1" Background="{StaticResource CardActiveBrush}" CornerRadius="3" Padding="5,1"
                                         VerticalAlignment="Top">
-                                    <TextBlock Text="{Binding AuthBadge}" FontSize="10" Foreground="#9AA0A6" />
+                                    <TextBlock Text="{Binding AuthBadge}" FontSize="10" />
                                 </Border>
                             </Grid>
                         </DataTemplate>
@@ -70,17 +72,18 @@
                         <Button Content="Ключи…" Command="{Binding ManageKeysCommand}" Margin="3,0,0,0" />
                     </UniformGrid>
                     <Button Content="Открыть журнал" Command="{Binding OpenLogsCommand}" Margin="0,6,0,0" />
-                    <TextBlock Text="{Binding StatusLine}" Foreground="#9AA0A6" FontSize="11"
+                    <TextBlock Text="{Binding StatusLine}" Style="{StaticResource Caption}"
                                TextWrapping="Wrap" Margin="0,8,0,0" />
                 </StackPanel>
             </Grid>
         </Border>
 
-        <GridSplitter Grid.Column="1" Width="4" Background="#1B1D21" HorizontalAlignment="Stretch" />
+        <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />
 
         <!-- Правая часть: вкладки сеансов -->
-        <TabControl Grid.Column="2" ItemsSource="{Binding Sessions}" SelectedItem="{Binding SelectedSession}"
-                    Background="#1B1D21" BorderThickness="0" Padding="0">
+        <TabControl  Background="{StaticResource PanelBrush}"
+                     BorderBrush="{StaticResource EdgeBrush}"  
+                     Grid.Column="2" ItemsSource="{Binding Sessions}" SelectedItem="{Binding SelectedSession}" BorderThickness="0" Padding="0">
             <TabControl.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Orientation="Horizontal">

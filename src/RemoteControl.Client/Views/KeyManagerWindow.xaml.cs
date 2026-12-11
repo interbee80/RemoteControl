@@ -13,6 +13,7 @@ public partial class KeyManagerWindow : Window
     public KeyManagerWindow(ObservableCollection<KeyEntry> keys, ClientKeyStore keyStore)
     {
         InitializeComponent();
+        WindowChrome.UseDarkTitleBar(this);
         _keys = keys;
         _keyStore = keyStore;
         KeyList.ItemsSource = _keys;
