@@ -357,6 +357,7 @@ public static class Installer
         try
         {
             var state = ServerState.Load(createIfMissing: false);
+            Console.WriteLine($"  Версия: {ServerHost.Version}");
             Console.WriteLine($"  Порт подключений (TCP): {state.Config.Port}");
             Console.WriteLine(state.Config.DiscoveryEnabled
                 ? $"  Поиск в сети (UDP): {state.Config.DiscoveryPort}"

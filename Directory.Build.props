@@ -17,7 +17,13 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);CA1416;NU1701</NoWarn>
-    <Version>1.0.0</Version>
+    <!-- Единый источник версии — version.txt в корне репозитория: её поднимает
+         build.ps1 (ключи -Bump patch|minor|major или -Version 1.2.3), а значение
+         командной строки (-p:Version=…) имеет приоритет. Версия сервера важна не
+         только для отчётности: автообновление ставит пакет только если его версия
+         новее установленной. -->
+    <Version Condition="'$(Version)' == ''">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)version.txt').Trim())</Version>
+    <FileVersion>$(Version)</FileVersion>
     <Product>RemoteControl</Product>
     <Company>RemoteControl</Company>
     <NeutralLanguage>ru-RU</NeutralLanguage>

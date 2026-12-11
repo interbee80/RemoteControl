@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Установка службы RemoteControl Server с автоматическим запуском от имени SYSTEM.
 

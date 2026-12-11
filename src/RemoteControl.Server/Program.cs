@@ -495,6 +495,19 @@ internal static class Program
         var manifest = System.Text.Json.JsonSerializer.Deserialize<Core.Update.UpdateManifest>(
             File.ReadAllText(manifestPath, System.Text.Encoding.UTF8));
 
+        // Та же проверка, что и при обновлении по пакету от клиента: применяем только
+        // версию новее установленной. Иначе легко случайно откатиться назад.
+        if (manifest is not null && !options.Force)
+        {
+            var installed = ReadInstalledVersion(target);
+            if (installed is not null && !Core.Update.UpdatePackage.IsNewer(manifest.Version, installed))
+            {
+                Log.Error($"Версия пакета {manifest.Version} не новее установленной {installed}. " +
+                          "Для принудительной установки добавьте --force.", "UPDATE");
+                return 1;
+            }
+        }
+
         // Обновляем сами себя: работающий exe заменить нельзя, поэтому применяет копия
         // из временного каталога (тот же путь, что и при обновлении по пакету от клиента).
         if (manifest is not null &&
@@ -516,6 +529,30 @@ internal static class Program
         }
 
         return Update.UpdateApplier.Apply(staging, target, options.WaitProcessId);
+    }
+
+    /// <summary>
+    /// Версия программы в целевом каталоге (из свойств exe) или null, если её не узнать.
+    /// Нужна, чтобы не устанавливать пакет старее уже стоящего.
+    /// </summary>
+    private static string? ReadInstalledVersion(string targetDirectory)
+    {
+        try
+        {
+            var exe = Path.Combine(targetDirectory, "RemoteControl.Server.exe");
+            if (!File.Exists(exe))
+            {
+                return null;
+            }
+
+            var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion;
+            return string.IsNullOrWhiteSpace(version) ? null : version;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Не удалось определить установленную версию: {ex.Message}", "UPDATE");
+            return null;
+        }
     }
 
     /// <summary>Собрать пакет обновления из каталога программы.</summary>
@@ -597,6 +634,9 @@ internal sealed class CommandLine
     /// <summary>PID процесса, завершения которого ждёт применяющий обновление.</summary>
     public int WaitProcessId { get; private set; }
 
+    /// <summary>Применять пакет даже если его версия не новее установленной.</summary>
+    public bool Force { get; private set; }
+
     /// <summary>Каталог, из которого собирается пакет обновления.</summary>
     public string? SourceDirectory { get; private set; }
 
@@ -665,6 +705,9 @@ internal sealed class CommandLine
                     break;
                 case "--wait-pid":
                     result.WaitProcessId = ParseInt(Next(args, ref i), 0);
+                    break;
+                case "--force":
+                    result.Force = true;
                     break;
                 case "--source":
                     result.SourceDirectory = Next(args, ref i);

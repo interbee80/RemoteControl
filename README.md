@@ -41,8 +41,9 @@ RemoteControl/
 ## Быстрый старт
 
 ```powershell
-# 1. Сборка (офлайн, без NuGet)
-.\build\build.ps1 -Configuration Release -Publish
+# 1. Сборка (офлайн, без NuGet). Версия хранится в version.txt и поднимается
+#    ключом -Bump: patch|minor|major (или задаётся явно: -Version 1.2.0)
+.\build\build.ps1 -Configuration Release -Publish -Bump patch
 
 # 2. Установка сервера — один exe, который всё делает сам:
 #    запустите out\Server\RemoteControl.Server.exe (двойной щелчок) и выберите «1»,
@@ -58,8 +59,10 @@ RemoteControl/
 #    свойства сеанса → способ входа (пароль сервера / файл-ключ / учётная запись ПК) → «Подключиться»
 
 # 5. Обновление сервера одной кнопкой из клиента:
-#    собрать пакет, затем в сеансе нажать «Обновить сервер…» и выбрать zip
-.\out\Server\RemoteControl.Server.exe --make-package --source .\out\Server --version 1.1.0 --out update-1.1.0.zip
+#    версия пакета берётся из сборки, поэтому сборку делают с -Bump,
+#    затем в сеансе нажать «Обновить сервер…» и выбрать zip
+.\build\build.ps1 -Configuration Release -Publish -Bump patch
+.\out\Server\RemoteControl.Server.exe --make-package --source .\out\Server --out update-1.1.0.zip
 
 # Портативный режим: профили и журналы клиента — вне %AppData%
 # (удобно для отладки и запуска с флешки, как --data-dir у сервера)

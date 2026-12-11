@@ -18,12 +18,69 @@ param(
 
     [switch]$Publish,
 
+    # Поднять версию перед сборкой и записать её в version.txt.
+    [ValidateSet('none', 'patch', 'minor', 'major')]
+    [string]$Bump = 'none',
+
+    # Задать версию явно (имеет приоритет над -Bump).
+    [string]$Version,
+
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\out')
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $solution = Join-Path $root 'RemoteControl.slnx'
+$versionFile = Join-Path $root 'version.txt'
+
+# --- Версия ------------------------------------------------------------------
+# Единый источник — version.txt. Автообновление сервера ставит пакет только если
+# его версия новее установленной, поэтому версию нужно поднимать при каждом выпуске.
+function Read-Version {
+    if (Test-Path $versionFile) {
+        $text = (Get-Content $versionFile -Raw).Trim()
+        if ($text -match '^\d+\.\d+\.\d+') { return $text }
+        Write-Host "  Внимание: содержимое version.txt не похоже на версию («$text») — беру 1.0.0." -ForegroundColor Yellow
+    }
+
+    return '1.0.0'
+}
+
+function Add-Bump([string]$current, [string]$kind) {
+    $parts = @($current.Split('.') | ForEach-Object { [int]$_ })
+    while ($parts.Count -lt 3) { $parts += 0 }
+
+    switch ($kind) {
+        'major' { $parts[0]++; $parts[1] = 0; $parts[2] = 0 }
+        'minor' { $parts[1]++; $parts[2] = 0 }
+        'patch' { $parts[2]++ }
+    }
+
+    return ($parts[0..2] -join '.')
+}
+
+$currentVersion = Read-Version
+if ($Version) {
+    if ($Version -notmatch '^\d+\.\d+\.\d+') { throw "Версия должна быть в виде 1.2.3, получено «$Version»." }
+    $buildVersion = $Version
+}
+elseif ($Bump -ne 'none') {
+    $buildVersion = Add-Bump $currentVersion $Bump
+}
+else {
+    $buildVersion = $currentVersion
+}
+
+if ($buildVersion -ne $currentVersion) {
+    Set-Content -Path $versionFile -Value $buildVersion -Encoding ASCII
+    Write-Host "  Версия: $currentVersion → $buildVersion" -ForegroundColor Cyan
+    $currentVersion = $buildVersion
+}
+else {
+    Write-Host "  Версия: $buildVersion" -ForegroundColor Gray
+}
+
+$versionArgument = "/p:Version=$buildVersion"
 
 # Проверяем, умеет ли установленный SDK собирать решения.
 # На некоторых установках SDK отсутствуют каталоги
@@ -77,7 +134,7 @@ try {
 
     if (Test-SolutionBuildSupported) {
         Write-Host ("  → " + (Split-Path $solution -Leaf)) -ForegroundColor Gray
-        dotnet build $solution -c $Configuration --nologo
+        dotnet build $solution -c $Configuration --nologo $versionArgument
         if ($LASTEXITCODE -ne 0) {
             throw "Сборка решения $(Split-Path $solution -Leaf) завершилась с ошибкой (код $LASTEXITCODE)."
         }
@@ -87,7 +144,7 @@ try {
         Write-Host '  Собираю проекты по отдельности — результат идентичен.' -ForegroundColor Yellow
         foreach ($project in $projects) {
             Write-Host ("  → " + (Split-Path $project -Leaf)) -ForegroundColor Gray
-            dotnet build $project -c $Configuration --nologo
+            dotnet build $project -c $Configuration --nologo $versionArgument
             if ($LASTEXITCODE -ne 0) {
                 throw "Сборка проекта $(Split-Path $project -Leaf) завершилась с ошибкой (код $LASTEXITCODE)."
             }
@@ -100,12 +157,12 @@ try {
 
         Write-Host "Публикация сервера в $serverOut" -ForegroundColor Cyan
         dotnet publish (Join-Path $root 'src\RemoteControl.Server\RemoteControl.Server.csproj') `
-            -c $Configuration -o $serverOut --nologo
+            -c $Configuration -o $serverOut --nologo $versionArgument
         if ($LASTEXITCODE -ne 0) { throw 'Публикация сервера не удалась.' }
 
         Write-Host "Публикация клиента в $clientOut" -ForegroundColor Cyan
         dotnet publish (Join-Path $root 'src\RemoteControl.Client\RemoteControl.Client.csproj') `
-            -c $Configuration -o $clientOut --nologo
+            -c $Configuration -o $clientOut --nologo $versionArgument
         if ($LASTEXITCODE -ne 0) { throw 'Публикация клиента не удалась.' }
 
         Copy-Item (Join-Path $PSScriptRoot 'install-server.ps1') $serverOut -Force
@@ -118,4 +175,4 @@ finally {
     Pop-Location
 }
 
-Write-Host 'Сборка завершена.' -ForegroundColor Green
+Write-Host "Сборка завершена (версия $buildVersion)." -ForegroundColor Green

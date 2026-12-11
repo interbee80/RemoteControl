@@ -710,6 +710,13 @@ public static class SelfTest
             Assert(!Core.Update.UpdatePackage.IsNewer("1.0.0", "1.0.0"), "одинаковые версии считаются новее");
             Assert(!Core.Update.UpdatePackage.IsNewer("0.9.0", "1.0.0"), "старая версия считается новее");
 
+            // Версия сборки приходит из assembly как «1.0.0» (три части), а в манифест
+            // может попасть четырёхчастная — это одна и та же версия, не обновление.
+            Assert(!Core.Update.UpdatePackage.IsNewer("1.0.0", "1.0.0.0"), "1.0.0 и 1.0.0.0 должны быть равны");
+            Assert(!Core.Update.UpdatePackage.IsNewer("1.0.0.0", "1.0.0"), "1.0.0.0 и 1.0.0 должны быть равны");
+            Assert(Core.Update.UpdatePackage.IsNewer("1.0.1", "1.0.0.0"), "1.0.1 не считается новее 1.0.0.0");
+            Assert(Core.Update.UpdatePackage.IsNewer("1.1.0", "1.0.9.9"), "1.1.0 не считается новее 1.0.9.9");
+
             var package = File.ReadAllBytes(packagePath);
             Assert(Core.Update.UpdatePackage.TryReadManifest(package, out var read, out var readError) &&
                    read is not null,

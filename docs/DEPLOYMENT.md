@@ -16,13 +16,23 @@
 ## 2. Сборка
 
 ```powershell
-# Из корня репозитория
-.\build\build.ps1 -Configuration Release -Publish
+# Из корня репозитория. Ключ -Bump поднимает версию (patch|minor|major),
+# -Version 1.2.0 задаёт её явно, без ключей собирается текущая версия.
+.\build\build.ps1 -Configuration Release -Publish -Bump patch
 
 # Результат:
 #   out\Server\  — RemoteControl.Server.exe, RemoteControl.Core.dll, скрипты
 #   out\Client\  — RemoteControl.Client.exe
 ```
+
+Версия хранится в одном файле — `version.txt` в корне репозитория — и попадает в сборку
+(`Directory.Build.props` читает её в свойство `Version`). Для автообновления это не
+формальность: сервер принимает пакет только с версией новее установленной, поэтому
+выпускать обновление нужно сборкой с `-Bump`. Посмотреть установленную версию:
+`RemoteControl.Server.exe --status` (строка «Версия»).
+
+> Скрипты в `build/` и остальные `.ps1` держите в **UTF-8 с BOM**: Windows PowerShell 5.1
+> читает файл без BOM как ANSI и русский текст в нём ломает разбор всего скрипта.
 
 Проверка подсистем на месте (TLS, вход по паролю и файлу-ключу, JPEG-конвейер, устройства,
 звук, сеансы):
@@ -341,17 +351,23 @@ Get-Content 'C:\ProgramData\RemoteControl\logs\remotecontrol.log' -Tail 40
 ### 9.1. Автообновление пакетом (рекомендуется)
 
 ```powershell
-# 1. Собрать новую версию и упаковать её (на машине разработки)
-.\build\build.ps1 -Configuration Release -Publish
-.\out\Server\RemoteControl.Server.exe --make-package --source .\out\Server --version 1.1.0 --out update-1.1.0.zip
+# 1. Собрать новую версию и упаковать её (на машине разработки).
+#    -Bump patch|minor|major поднимает версию в version.txt — это обязательно:
+#    обновление ставится только если версия пакета новее установленной
+.\build\build.ps1 -Configuration Release -Publish -Bump patch
+.\out\Server\RemoteControl.Server.exe --make-package --source .\out\Server --out update.zip
 ```
+
+Версия сборки попадает и в exe (свойства файла), и в манифест пакета — отдельно указывать
+её не нужно. Проверить, что установлено: `RemoteControl.Server.exe --status` (строка
+«Версия»), и то же самое видно в клиенте в сообщении о подключении.
 
 Пакет — обычный zip: файлы программы плюс `update.json` с версией и SHA-256 каждого файла.
 Размер ~300 КБ, дробить передачу не нужно.
 
 ```powershell
 # 2. В клиенте: подключиться к нужному серверу и нажать «Обновить сервер…»
-#    (в панели инструментов сеанса), выбрать update-1.1.0.zip, подтвердить.
+#    (в панели инструментов сеанса), выбрать update.zip, подтвердить.
 ```
 
 Что происходит дальше:
@@ -391,6 +407,9 @@ RemoteControl.Server.exe --start
 ```powershell
 # подготовленный каталог с update.json, либо сам zip — тогда укажите --apply-update <zip>
 RemoteControl.Server.exe --apply-update D:\Temp\staging-1.1.0 --target "C:\Program Files\RemoteControl"
+
+# Пакет старее или той же версии, что установлена, будет отклонён. Осознанный откат:
+RemoteControl.Server.exe --apply-update update.zip --target "C:\Program Files\RemoteControl" --force
 ```
 
 Клиент обновляется простой заменой файлов в `out\Client`.

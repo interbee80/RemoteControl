@@ -278,7 +278,11 @@ public static class UpdatePackage
         return true;
     }
 
-    /// <summary>Новее ли версия <paramref name="candidate"/>, чем <paramref name="current"/>.</summary>
+    /// <summary>
+    /// Новее ли версия <paramref name="candidate"/>, чем <paramref name="current"/>.
+    /// Сравнение идёт по четырём частям: «1.0.0» и «1.0.0.0» — одна и та же версия,
+    /// иначе сборка с трёхчастной версией считала бы себя старее самой себя.
+    /// </summary>
     public static bool IsNewer(string candidate, string current)
     {
         if (!Version.TryParse(candidate, out var next))
@@ -291,8 +295,11 @@ public static class UpdatePackage
             return true;
         }
 
-        return next > now;
+        return Normalize(next).CompareTo(Normalize(now)) > 0;
     }
+
+    private static Version Normalize(Version version) => new(
+        version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
 
     public static string Sha256File(string path)
     {
