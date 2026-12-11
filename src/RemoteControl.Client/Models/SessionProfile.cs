@@ -76,7 +76,12 @@ public sealed class ClientSettings
     public string? LastProfileId { get; set; }
     public double WindowWidth { get; set; } = 1280;
     public double WindowHeight { get; set; } = 800;
-    public bool CaptureSystemKeys { get; set; } = true;
+    /// <summary>
+    /// Перехватывать системные комбинации (Win, Alt+Tab, Ctrl+Esc) и отправлять их на сервер.
+    /// По умолчанию выключено: включённый перехват забирает клавиатуру у системы, и делать
+    /// это без явного желания оператора нельзя.
+    /// </summary>
+    public bool CaptureSystemKeys { get; set; }
 
     /// <summary>Порт UDP-поиска серверов в локальной сети (по умолчанию 54320).</summary>
     public int DiscoveryPort { get; set; } = Core.Discovery.DiscoveryProtocol.DefaultPort;

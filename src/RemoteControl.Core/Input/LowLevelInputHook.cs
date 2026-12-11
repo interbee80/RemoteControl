@@ -36,6 +36,13 @@ public sealed class LowLevelInputHook : IDisposable
         set => _suppress = value;
     }
 
+    /// <summary>
+    /// Уточнение подавления: вызывается для каждой клавиши, <c>true</c> — не пропускать
+    /// клавишу локально. Если фильтр не задан, действует <see cref="SuppressLocal"/> целиком.
+    /// Ошибка внутри фильтра трактуется как «не подавлять»: клавиатура важнее перехвата.
+    /// </summary>
+    public Func<int, bool>? SuppressKeyFilter { get; set; }
+
     public bool IsKeyboardHooked => _keyboardHook != IntPtr.Zero;
     public bool IsMouseHooked => _mouseHook != IntPtr.Zero;
 
@@ -82,7 +89,7 @@ public sealed class LowLevelInputHook : IDisposable
                 {
                     KeyboardEvent?.Invoke((int)info.vkCode, (int)info.scanCode,
                         isDown || message is not (0x101 or 0x105), isSystem);
-                    if (SuppressLocal)
+                    if (WouldSuppress((int)info.vkCode))
                     {
                         return 1;
                     }
@@ -95,6 +102,35 @@ public sealed class LowLevelInputHook : IDisposable
         }
 
         return User32.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+    }
+
+    /// <summary>
+    /// Будет ли клавиша подавлена локально. Открыт для проверки в самотесте: главное
+    /// свойство — при ошибке фильтра клавиша НЕ подавляется, иначе сломанный фильтр
+    /// отбирает у пользователя клавиатуру.
+    /// </summary>
+    public bool WouldSuppress(int virtualKey)
+    {
+        if (!_suppress)
+        {
+            return false;
+        }
+
+        var filter = SuppressKeyFilter;
+        if (filter is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            return filter(virtualKey);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Фильтр подавления клавиш: {ex.Message}", nameof(LowLevelInputHook));
+            return false;
+        }
     }
 
     private IntPtr MouseCallback(int nCode, IntPtr wParam, IntPtr lParam)

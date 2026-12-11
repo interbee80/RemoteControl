@@ -35,6 +35,10 @@ public partial class RemoteSessionView : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         Subscribe(DataContext as RemoteSessionViewModel);
+
+        // Состояние перехвата берём из настроек: по умолчанию он выключен,
+        // чтобы открытие сеанса не отбирало клавиатуру у всей системы.
+        CaptureKeysCheck.IsChecked = _viewModel?.CaptureSystemKeys ?? false;
         UpdateHookState();
         Surface.Focus();
     }
@@ -64,6 +68,7 @@ public partial class RemoteSessionView : UserControl
         if (_viewModel is not null)
         {
             _viewModel.FrameUpdated += OnFrameUpdated;
+            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             OnFrameUpdated();
         }
     }
@@ -73,7 +78,20 @@ public partial class RemoteSessionView : UserControl
         if (_viewModel is not null)
         {
             _viewModel.FrameUpdated -= OnFrameUpdated;
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel = null;
+        }
+    }
+
+    /// <summary>
+    /// Подключились — перехват можно включать по настройке; отключились — снимаем его
+    /// немедленно, чтобы клавиатура снова работала обычно.
+    /// </summary>
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RemoteSessionViewModel.IsConnected) or nameof(RemoteSessionViewModel.IsConnecting))
+        {
+            UpdateHookState();
         }
     }
 
@@ -97,27 +115,70 @@ public partial class RemoteSessionView : UserControl
         var capture = CaptureKeysCheck.IsChecked == true;
         Surface.HandleKeyboardLocally = !capture;
 
-        if (capture)
+        // Перехват имеет смысл только при живом подключении: без него клавиши некуда
+        // отправлять, а глушить их локально — значит отобрать клавиатуру у всей системы.
+        if (!capture || _viewModel is not { IsConnected: true })
         {
-            if (!_hook.Install(keyboard: true, mouse: false))
+            _hook.SuppressLocal = false;
+            if (_hook.IsKeyboardHooked)
             {
-                Surface.HandleKeyboardLocally = true;
-                CaptureKeysCheck.IsChecked = false;
-                Log.Warn("Не удалось установить перехват клавиатуры — используется обычный ввод WPF.",
+                _hook.Uninstall();
+                Log.Info(capture
+                        ? "Перехват клавиш снят: сеанс не подключён."
+                        : "Перехват клавиш выключен — клавиатура работает как обычно.",
                     nameof(RemoteSessionView));
             }
-            else
-            {
-                _hook.SuppressLocal = true;
-            }
+
+            return;
         }
-        else
+
+        _hook.SuppressKeyFilter = ShouldSuppressKey;
+        if (!_hook.Install(keyboard: true, mouse: false))
         {
-            _hook.Uninstall();
+            Surface.HandleKeyboardLocally = true;
+            CaptureKeysCheck.IsChecked = false;
+            Log.Warn("Не удалось установить перехват клавиатуры — используется обычный ввод WPF.",
+                nameof(RemoteSessionView));
+            return;
         }
+
+        _hook.SuppressLocal = true;
+        Log.Info("Перехват клавиш включён: системные комбинации уходят на сервер, " +
+                 "пока сеанс подключён и окно клиента активно. Выход — Ctrl+Alt+Shift+Q.",
+            nameof(RemoteSessionView));
     }
 
-    private void OnCaptureKeysChanged(object sender, RoutedEventArgs e) => UpdateHookState();
+    /// <summary>
+    /// Подавлять клавишу локально можно только когда оператор действительно работает
+    /// в удалённом сеансе: сеанс подключён и окно клиента активно. Всё остальное время
+    /// клавиатура обязана работать как обычно, иначе компьютер остаётся без ввода.
+    /// </summary>
+    private bool ShouldSuppressKey(int virtualKey)
+    {
+        // Модификаторы и Q пропускаем всегда: из них собирается аварийный выход.
+        if (virtualKey is 0x11 or 0xA2 or 0xA3 or 0x12 or 0xA4 or 0xA5 or 0x10 or 0xA0 or 0xA1 or 0x51)
+        {
+            return false;
+        }
+
+        if (_viewModel is not { IsConnected: true })
+        {
+            return false;
+        }
+
+        var window = Window.GetWindow(this);
+        return window is { IsActive: true };
+    }
+
+    private void OnCaptureKeysChanged(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.CaptureSystemKeys = CaptureKeysCheck.IsChecked == true;
+        }
+
+        UpdateHookState();
+    }
 
     private void OnHookKeyboard(int virtualKey, int scanCode, bool isDown, bool isSystem)
     {
@@ -137,10 +198,12 @@ public partial class RemoteSessionView : UserControl
 
         if (isDown && virtualKey == 0x51 && _controlDown && _altDown && _shiftDown)
         {
+            // Никаких диалоговых окон внутри хука: модальный MessageBox здесь блокирует
+            // цикл сообщений и может привести к снятию хука системой.
             CaptureKeysCheck.IsChecked = false;
             UpdateHookState();
-            MessageBox.Show("Перехват клавиатуры отключён (Ctrl+Alt+Shift+Q).", "RemoteControl",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            Log.Info("Перехват клавиатуры отключён аварийной комбинацией Ctrl+Alt+Shift+Q.",
+                nameof(RemoteSessionView));
             return;
         }
 

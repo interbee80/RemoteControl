@@ -45,9 +45,9 @@
                               FontSize="12" Margin="0,0,8,0" />
                     <CheckBox Content="Микрофон" IsChecked="{Binding MicrophoneToServer, Mode=TwoWay}"
                               FontSize="12" Margin="0,0,8,0" />
-                    <CheckBox x:Name="CaptureKeysCheck" Content="Перехват клавиш" IsChecked="True"
+                    <CheckBox x:Name="CaptureKeysCheck" Content="Перехват клавиш"
                               FontSize="12" Margin="0,0,8,0" Click="OnCaptureKeysChanged"
-                              ToolTip="Перехватывать Win, Alt+Tab и другие системные комбинации на сервер. Выход: Ctrl+Alt+Shift+Q" />
+                              ToolTip="Отправлять на сервер системные комбинации (Win, Alt+Tab, Ctrl+Esc). Работает только при подключённом сеансе и активном окне клиента; выход — Ctrl+Alt+Shift+Q" />
                     <Border Width="1" Background="{StaticResource EdgeBrush}" Margin="4,2,8,2" />
 
                     <Button Content="Снимок" Style="{StaticResource ToolButton}"

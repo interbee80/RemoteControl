@@ -182,6 +182,26 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>Сервер разрешил обновление этому сеансу.</summary>
     public bool CanUpdateServer => (_permissions & Permissions.Update) == Permissions.Update;
 
+    /// <summary>
+    /// Перехват системных комбинаций клавиатуры. Хранится в настройках клиента, чтобы
+    /// состояние переключателя переживало перезапуск.
+    /// </summary>
+    public bool CaptureSystemKeys
+    {
+        get => _store.Settings.CaptureSystemKeys;
+        set
+        {
+            if (_store.Settings.CaptureSystemKeys == value)
+            {
+                return;
+            }
+
+            _store.Settings.CaptureSystemKeys = value;
+            _store.Save();
+            OnPropertyChanged();
+        }
+    }
+
     public string DesktopInfo
     {
         get => _desktopInfo;

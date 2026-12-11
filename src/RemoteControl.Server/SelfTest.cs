@@ -38,6 +38,7 @@ public static class SelfTest
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
             ("Пакет обновления: сборка, манифест, контрольные суммы", TestUpdatePackage),
+            ("Перехват клавиш: подавление только по правилам и без потери клавиатуры", TestKeyboardSuppression),
         };
 
         foreach (var (name, body) in checks)
@@ -756,6 +757,42 @@ public static class SelfTest
                 // временный каталог
             }
         }
+    }
+
+    /// <summary>
+    /// Перехват клавиатуры: хук не должен подавлять клавиши, когда это не нужно, и не должен
+    /// терять клавиатуру при сбое фильтра. Именно неверное подавление однажды оставило
+    /// машину без ввода, поэтому правило проверяется отдельно.
+    /// </summary>
+    private static bool TestKeyboardSuppression()
+    {
+        using var hook = new Core.Input.LowLevelInputHook();
+
+        // Перехват выключен — не подавляется ничего, даже с фильтром.
+        Assert(!hook.WouldSuppress(0x41), "при выключенном перехвате клавиша подавляется");
+
+        hook.SuppressLocal = true;
+        Assert(hook.WouldSuppress(0x41), "без фильтра перехват не подавляет клавишу");
+
+        // Фильтр решает по каждой клавише: модификаторы и аварийная Q пропускаются.
+        hook.SuppressKeyFilter = vk => vk is not (0x10 or 0x11 or 0x12 or 0x51);
+        Assert(hook.WouldSuppress(0x41), "фильтр не подавил обычную клавишу");
+        Assert(!hook.WouldSuppress(0x11), "фильтр подавил Ctrl — аварийный выход не сработает");
+        Assert(!hook.WouldSuppress(0x51), "фильтр подавил Q — аварийный выход не сработает");
+
+        // Ошибка в фильтре — клавиша проходит: сломанный фильтр не отбирает клавиатуру.
+        hook.SuppressKeyFilter = _ => throw new InvalidOperationException("сбой фильтра");
+        Assert(!hook.WouldSuppress(0x41), "сбой фильтра приводит к подавлению клавиши");
+
+        // Перехват выключили — снова ничего не подавляется.
+        hook.SuppressLocal = false;
+        hook.SuppressKeyFilter = _ => true;
+        Assert(!hook.WouldSuppress(0x41), "после выключения перехвата клавиша всё ещё подавляется");
+
+        // Реальный хук в самотесте не ставим: он подавлял бы клавиатуру у того, кто запустил
+        // проверку. Проверяется только решение о подавлении.
+        Assert(!hook.IsKeyboardHooked, "хук клавиатуры установлен там, где не должен");
+        return true;
     }
 
     private static void Assert(bool condition, string message)
