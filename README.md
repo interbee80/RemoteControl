@@ -55,6 +55,10 @@ RemoteControl/
 # 4. Клиент
 .\out\Client\RemoteControl.Client.exe
 #    «Импорт ключа…» → выбрать .rckey → «Подключиться»
+
+# Портативный режим: профили, ключи и журналы клиента — вне %AppData%
+# (удобно для отладки и запуска с флешки, как --data-dir у сервера)
+.\out\Client\RemoteControl.Client.exe --data-dir D:\RC-Client
 ```
 
 Проверка подсистем без установки:

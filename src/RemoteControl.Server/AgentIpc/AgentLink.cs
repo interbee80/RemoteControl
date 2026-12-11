@@ -48,17 +48,36 @@ public static class AgentPipe
 
     public static string CreatePipeName() => $"{RcPaths.AgentPipeNamePrefix}.{Guid.NewGuid():N}";
 
-    /// <summary>Создание серверной стороны канала с доступом только SYSTEM и администраторам.</summary>
+    /// <summary>
+    /// Создание серверной стороны канала. Доступ — SYSTEM, администраторам и пользователю,
+    /// под которым работает сервер (портативный режим запускает агента тем же токеном,
+    /// и без этого правила агент получает «отказано в доступе» при подключении к каналу).
+    /// </summary>
     public static NamedPipeServerStream CreateServer(string pipeName, int maxInstances = 1)
     {
         var security = new PipeSecurity();
         var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
 
-        security.SetOwner(system);
+        try
+        {
+            security.SetOwner(system);
+        }
+        catch
+        {
+            // Не администратор — владельцем остаётся создатель канала; для доступа это не нужно.
+        }
+
         security.SetAccessRuleProtection(true, false);
         security.AddAccessRule(new PipeAccessRule(system, PipeAccessRights.FullControl, AccessControlType.Allow));
         security.AddAccessRule(new PipeAccessRule(admins, PipeAccessRights.FullControl, AccessControlType.Allow));
+
+        var currentUser = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+        if (currentUser is not null && !currentUser.Equals(system) && !currentUser.Equals(admins))
+        {
+            security.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.FullControl,
+                AccessControlType.Allow));
+        }
 
         return NamedPipeServerStreamAcl.Create(
             pipeName,

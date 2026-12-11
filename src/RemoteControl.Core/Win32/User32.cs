@@ -3,10 +3,13 @@ using static RemoteControl.Core.Win32.Win32Types;
 
 namespace RemoteControl.Core.Win32;
 
-/// <summary>user32.dll: ввод, курсор, мониторы, рабочие столы.</summary>
+/// <summary>user32.dll (и пара функций kernel32): ввод, курсор, мониторы, рабочие столы.</summary>
 public static partial class User32
 {
     private const string Dll = "user32.dll";
+
+    /// <summary>Функции, которые нужны рядом с user32, но живут в kernel32.</summary>
+    private const string Kernel = "kernel32.dll";
 
     // ------------------------------------------------------------ ввод
 
@@ -221,7 +224,10 @@ public static partial class User32
     [DllImport(Dll, SetLastError = true)]
     public static extern bool PostThreadMessage(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
 
-    [DllImport(Dll)]
+    // GetCurrentThreadId — функция kernel32, а не user32. Объявленная от user32,
+    // она давала EntryPointNotFoundException при первом же вызове: привязка потока
+    // к входному рабочему столу (DesktopAccess) падала и агент завершался при старте.
+    [DllImport(Kernel, ExactSpelling = true)]
     public static extern uint GetCurrentThreadId();
 
     [StructLayout(LayoutKind.Sequential)]

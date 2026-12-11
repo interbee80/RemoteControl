@@ -14,6 +14,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        ApplyDataDirectory(e.Args);
         RcPaths.EnsureClientLayout();
         Log.Configure(RcPaths.ClientLogDirectory, "client", LogLevel.Info, echoToConsole: false);
 
@@ -29,6 +30,39 @@ public partial class App : Application
         window.Show();
 
         Shell.Initialize();
+    }
+
+    /// <summary>
+    /// Портативный режим: <c>--data-dir &lt;путь&gt;</c> переносит каталог клиента
+    /// (профили, ключи, журналы) из %AppData%, как у сервера. Нужен для отладки,
+    /// запуска с флешки и сквозных проверок, которые не должны трогать настройки
+    /// основного клиента.
+    /// </summary>
+    private static void ApplyDataDirectory(string[] args)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (!string.Equals(args[i], "--data-dir", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var path = args[i + 1];
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                try
+                {
+                    RcPaths.OverrideClientRoot(System.IO.Path.GetFullPath(path));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Не удалось использовать каталог данных «{path}»: {ex.Message}",
+                        "RemoteControl — ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+
+            return;
+        }
     }
 
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

@@ -144,7 +144,8 @@ public sealed class AgentSupervisor : IAsyncDisposable
         var pipeName = AgentPipe.CreatePipeName();
         _currentPipeName = pipeName;
 
-        var arguments = $"--agent --pipe \"{pipeName}\" --session {session.SessionId} --parent {Environment.ProcessId}";
+        var arguments = $"--agent --pipe \"{pipeName}\" --session {session.SessionId} " +
+                        $"--parent {Environment.ProcessId} --data-dir \"{RcPaths.ServerRoot}\"";
         if (!SessionHelper.TryLaunchInSession(_agentExecutable, arguments, session.SessionId, _useSystemToken,
                 out var processId, out var error))
         {

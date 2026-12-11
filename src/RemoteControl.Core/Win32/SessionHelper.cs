@@ -181,8 +181,62 @@ public static class SessionHelper
             return true;
         }
 
+        // Последняя попытка — запуск своим токеном. Нужна в портативном режиме (--console
+        // вошедшим пользователем): сервер уже в нужном интерактивном сеансе, но ни
+        // SetTokenInformation, ни WTSQueryUserToken без SeTcbPrivilege недоступны.
+        // Дублировать собственный токен не требуется — у него уже тот же сеанс.
+        if (TryLaunchWithCurrentToken(executable, arguments, sessionId, out processId, out var selfError))
+        {
+            Log.Info($"Агент запущен токеном текущего процесса (сеанс {sessionId}): " +
+                     "захват защищённого рабочего стола (UAC, экран входа) недоступен.", nameof(SessionHelper));
+            return true;
+        }
+
         error = string.IsNullOrEmpty(error) ? userError : $"{error}; {userError}";
+        if (!string.IsNullOrEmpty(selfError))
+        {
+            error = $"{error}; {selfError}";
+        }
+
         return false;
+    }
+
+    /// <summary>
+    /// Запуск процесса своим токеном, без дублирования и привилегий: работает только когда
+    /// текущий процесс уже находится в нужном интерактивном сеансе.
+    /// </summary>
+    private static bool TryLaunchWithCurrentToken(string executable, string arguments, int sessionId,
+        out int processId, out string error)
+    {
+        processId = 0;
+        error = string.Empty;
+
+        var currentSession = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+        if (currentSession != sessionId)
+        {
+            error = $"текущий процесс в сеансе {currentSession}, требуется {sessionId}";
+            return false;
+        }
+
+        var startup = new Win32Types.STARTUPINFO
+        {
+            cb = Marshal.SizeOf<Win32Types.STARTUPINFO>(),
+            lpDesktop = @"winsta0\default",
+        };
+
+        var commandLine = $"\"{executable}\" {arguments}";
+        if (!AdvApi32.CreateProcessW(executable, commandLine, IntPtr.Zero, IntPtr.Zero, false,
+                Win32Types.CREATE_UNICODE_ENVIRONMENT | Win32Types.CREATE_NO_WINDOW, IntPtr.Zero,
+                Path.GetDirectoryName(executable), ref startup, out var info))
+        {
+            error = $"CreateProcess: {Marshal.GetLastWin32Error()}";
+            return false;
+        }
+
+        processId = info.dwProcessId;
+        AdvApi32.CloseHandle(info.hProcess);
+        AdvApi32.CloseHandle(info.hThread);
+        return true;
     }
 
     private static bool TryLaunchWithSystemToken(string executable, string arguments, int sessionId, out int processId,

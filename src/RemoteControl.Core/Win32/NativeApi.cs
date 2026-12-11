@@ -31,7 +31,8 @@ public static class AdvApi32
         string lpCommandLine, uint dwCreationFlags, IntPtr lpEnvironment, string? lpCurrentDirectory,
         ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
 
-    [DllImport(Dll, SetLastError = true, CharSet = CharSet.Unicode)]
+    // CreateProcessW — функция kernel32, а не advapi32.
+    [DllImport(Kernel, SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
     public static extern bool CreateProcessW(string? lpApplicationName, string lpCommandLine,
         IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags,
         IntPtr lpEnvironment, string? lpCurrentDirectory, ref STARTUPINFO lpStartupInfo,
