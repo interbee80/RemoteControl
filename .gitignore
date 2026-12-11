@@ -1,0 +1,63 @@
+# ==========================================================================
+# RemoteControl — правила игнорирования для Git
+# Секреты, артефакты сборки и рабочие данные никогда не попадают в репозиторий.
+# ==========================================================================
+
+# --- Артефакты сборки .NET ------------------------------------------------
+[Bb]in/
+[Oo]bj/
+[Oo]ut/
+artifacts/
+*.tlog
+*.cache
+project.lock.json
+project.fragment.lock.json
+*.nuget.g.props
+*.nuget.g.targets
+
+# --- Средства разработки ---------------------------------------------------
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+_ReSharper*/
+*.VC.db
+
+# --- Локальные кэши и каталоги отладки проекта -----------------------------
+.packages/
+.nuget/
+.dsh-home/
+.testdata/
+.testdata*/
+_appdata/
+_localappdata/
+_profile/
+build-diag.txt
+
+# --- Секреты и рабочие данные сервера/клиента (не коммитить!) --------------
+*.rckey
+*.pfx
+*.p12
+*.secret
+auth.json
+server.json
+sessions.json
+device-lock.json
+secrets/
+keys/
+
+# --- Журналы и системный мусор --------------------------------------------
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+.DS_Store
