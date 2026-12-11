@@ -1,0 +1,42 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+  </Configurations>
+
+  <Folder Name="/Solution Items/">
+    <File Path="README.md" />
+    <File Path="Directory.Build.props" />
+    <File Path="NuGet.config" />
+    <File Path=".gitignore" />
+    <File Path=".gitattributes" />
+  </Folder>
+
+  <Folder Name="/build/">
+    <File Path="build/build.ps1" />
+    <File Path="build/install-server.ps1" />
+    <File Path="build/uninstall-server.ps1" />
+    <File Path="build/make-key.ps1" />
+  </Folder>
+
+  <Folder Name="/docs/">
+    <File Path="docs/ARCHITECTURE.md" />
+    <File Path="docs/SECURITY.md" />
+    <File Path="docs/PROTOCOL.md" />
+    <File Path="docs/DEPLOYMENT.md" />
+  </Folder>
+
+  <Folder Name="/src/">
+    <!-- All projects target x64 (PlatformTarget=x64, RID win-x64),
+         so any solution platform maps to the x64 project platform. -->
+    <Project Path="src/RemoteControl.Core/RemoteControl.Core.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/RemoteControl.Server/RemoteControl.Server.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/RemoteControl.Client/RemoteControl.Client.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+</Solution>

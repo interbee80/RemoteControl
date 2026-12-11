@@ -6,6 +6,7 @@
 *.csproj   text
 *.props    text
 *.sln      text eol=crlf
+*.slnx     text eol=crlf
 *.ps1      text eol=crlf
 *.cmd      text eol=crlf
 *.bat      text eol=crlf

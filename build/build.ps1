@@ -23,11 +23,34 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
-$solution = Join-Path $root 'RemoteControl.sln'
+$solution = Join-Path $root 'RemoteControl.slnx'
 
-# Проекты собираются по отдельности: сборка .sln на некоторых установках SDK
-# падает из-за отсутствующего компонента MSBuild (Microsoft.NET.SDK.WorkloadAutoImportPropsLocator).
-# Сборка проектов работает всегда и даёт тот же результат.
+# Проверяем, умеет ли установленный SDK собирать решения.
+# На некоторых установках SDK отсутствуют каталоги
+#   <SDK>\Sdks\Microsoft.NET.SDK.WorkloadAutoImportPropsLocator\Sdk
+#   <SDK>\Sdks\Microsoft.NET.SDK.WorkloadManifestTargetsLocator\Sdk
+# из-за чего сборка любого файла решения (.sln и .slnx) падает с MSB4276,
+# хотя сборка отдельных проектов работает. В таком случае собираем по проектам.
+function Test-SolutionBuildSupported {
+    try {
+        $sdkVersion = (& dotnet --version 2>$null | Select-Object -First 1).Trim()
+        $sdkRoot = Join-Path (Split-Path (Get-Command dotnet).Source) "sdk\$sdkVersion"
+        if (-not (Test-Path $sdkRoot)) { return $true }
+
+        foreach ($locator in @('Microsoft.NET.SDK.WorkloadAutoImportPropsLocator',
+                               'Microsoft.NET.SDK.WorkloadManifestTargetsLocator')) {
+            if (-not (Test-Path (Join-Path $sdkRoot "Sdks\$locator\Sdk"))) {
+                return $false
+            }
+        }
+
+        return $true
+    }
+    catch {
+        return $true
+    }
+}
+
 $projects = @(
     (Join-Path $root 'src\RemoteControl.Core\RemoteControl.Core.csproj'),
     (Join-Path $root 'src\RemoteControl.Server\RemoteControl.Server.csproj'),
@@ -43,11 +66,31 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 
 Push-Location $root
 try {
-    foreach ($project in $projects) {
-        Write-Host ("  → " + (Split-Path $project -Leaf)) -ForegroundColor Gray
-        dotnet build $project -c $Configuration --nologo
+    # Запущенное приложение держит свои DLL, и сборка не может перезаписать файлы
+    # в bin (MSB3021/MSB3027). Предупреждаем заранее.
+    $running = @(Get-Process -Name 'RemoteControl.*' -ErrorAction SilentlyContinue)
+    if ($running.Count -gt 0) {
+        $list = ($running | ForEach-Object { "$($_.ProcessName) (PID $($_.Id))" }) -join ', '
+        Write-Host "  Внимание: запущены процессы: $list" -ForegroundColor Yellow
+        Write-Host '  Закройте их, иначе сборка не сможет перезаписать файлы в bin.' -ForegroundColor Yellow
+    }
+
+    if (Test-SolutionBuildSupported) {
+        Write-Host ("  → " + (Split-Path $solution -Leaf)) -ForegroundColor Gray
+        dotnet build $solution -c $Configuration --nologo
         if ($LASTEXITCODE -ne 0) {
-            throw "Сборка проекта $(Split-Path $project -Leaf) завершилась с ошибкой (код $LASTEXITCODE)."
+            throw "Сборка решения $(Split-Path $solution -Leaf) завершилась с ошибкой (код $LASTEXITCODE)."
+        }
+    }
+    else {
+        Write-Host '  Внимание: установка SDK не поддерживает сборку файлов решения (MSB4276).' -ForegroundColor Yellow
+        Write-Host '  Собираю проекты по отдельности — результат идентичен.' -ForegroundColor Yellow
+        foreach ($project in $projects) {
+            Write-Host ("  → " + (Split-Path $project -Leaf)) -ForegroundColor Gray
+            dotnet build $project -c $Configuration --nologo
+            if ($LASTEXITCODE -ne 0) {
+                throw "Сборка проекта $(Split-Path $project -Leaf) завершилась с ошибкой (код $LASTEXITCODE)."
+            }
         }
     }
 
