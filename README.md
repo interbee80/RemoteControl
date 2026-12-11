@@ -36,6 +36,7 @@ RemoteControl/
 | Сервер — WinService с авто-установкой от имени системы | `Service/ServiceInstaller.cs` (нативный SCM через P/Invoke), `RemoteControl.Server.exe --install` копирует файлы в Program Files, выпускает УЦ и сертификат, регистрирует службу с автозапуском от LocalSystem, настраивает перезапуск при сбое и правило фаервола |
 | Клиент — WPF с несколькими сеансами, сохранением и удобным выбором | `src/RemoteControl.Client`: список профилей с поиском, вкладки активных сеансов, редактор профиля, менеджер ключей, автоподключение двойным щелчком |
 | Поиск серверов в локальной сети | UDP-слушатель на сервере (`Core/Discovery/DiscoveryResponder.cs`) и широковещательная рассылка в клиенте (`Core/Discovery/DiscoveryScanner.cs`, окно «Поиск серверов в сети»); порт настраивается, по умолчанию **54320** |
+| Учёт антивирусов при установке | `Server/Install/AntivirusSupport.cs`: опрос Security Center, резервное обнаружение по службам и процессам, автодобавление исключений Microsoft Defender, файл `ANTIVIRUS-EXCLUSIONS.txt` с инструкцией под каждый продукт (Kaspersky, ESET, Dr.Web и др.), снятие исключений при удалении — см. `docs/DEPLOYMENT.md`, раздел 7 |
 
 ## Быстрый старт
 

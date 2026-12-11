@@ -20,6 +20,10 @@ public static class Installer
 
     public static int Install(InstallOptions options)
     {
+        // Журнал установки дублирует весь вывод в файл: если процесс прервёт средство защиты,
+        // журнал покажет, на каком шаге это произошло.
+        using var installLog = InstallLog.Begin();
+
         Console.WriteLine("=== Установка RemoteControl Server ===");
 
         if (!SessionHelper.IsElevated && !SessionHelper.IsSystem)
@@ -84,7 +88,13 @@ public static class Installer
             WriteInitialCredentials(state.InitialAdminPassword);
         }
 
-        // 3. Регистрация службы.
+        // 3. Антивирусы: обнаружение, инструкция и (по запросу) исключения для Defender.
+        //    Делается ДО регистрации и запуска службы: именно запуск службы от SYSTEM
+        //    чаще всего блокирует поведенческий модуль средства защиты.
+        var guide = RunAntivirusStep(options);
+
+        // 4. Регистрация службы.
+        Console.WriteLine("Регистрация службы…");
         var (installed, message) = ServiceInstaller.Install(binaryPath);
         Console.WriteLine(message);
         if (!installed)
@@ -93,34 +103,163 @@ public static class Installer
             return 7;
         }
 
-        // 4. Правила фаервола: TCP для подключений и UDP для поиска серверов в сети.
+        // 5. Правила фаервола: TCP для подключений и UDP для поиска серверов в сети.
         AddFirewallRule(state.Config.Port, state.Config.DiscoveryEnabled ? state.Config.DiscoveryPort : 0);
 
-        // 5. Первый файл-ключ, если попросили.
+        // 6. Первый файл-ключ, если попросили.
         if (options.CreateKeyFor is not null)
         {
             var keyPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 $"RemoteControl-{SanitizeFileName(options.CreateKeyFor)}.rckey");
+
+            // Адрес в файле-ключе: явно указанный, иначе первый сетевой адрес машины
+            // (127.0.0.1 в ключе для удалённого клиента бесполезен).
+            var keyHost = string.IsNullOrWhiteSpace(options.ServerHost)
+                ? ResolveDefaultHost()
+                : options.ServerHost;
+
             var (_, envelope) = state.IssueClientKey(options.CreateKeyFor, Permissions.Full,
-                "Выпущен при установке", null, "127.0.0.1");
+                "Выпущен при установке", null, keyHost);
             KeyFile.Save(envelope, keyPath);
             Console.WriteLine();
             Console.WriteLine($"Файл-ключ создан: {keyPath}");
-            Console.WriteLine("Передайте его администратору вместе с адресом сервера.");
+            Console.WriteLine($"Адрес сервера в ключе: {keyHost}:{state.Config.Port}");
+            if (!string.Equals(keyHost, "127.0.0.1", StringComparison.Ordinal))
+            {
+                Console.WriteLine("Передайте файл администратору вместе с адресом сервера.");
+            }
+            else
+            {
+                Console.WriteLine("Указывайте адрес сервера в клиенте вручную (в ключе записан localhost).");
+            }
         }
 
-        // 6. Запуск.
-        var (started, startMessage) = ServiceInstaller.Start();
+        // 7. Запуск службы с проверкой, что она действительно работает.
+        Console.WriteLine("Запуск службы…");
+        var (started, startMessage) = ServiceInstaller.StartAndWait();
         Console.WriteLine(startMessage);
 
         Console.WriteLine();
         Console.WriteLine("=== Установка завершена ===");
-        Console.WriteLine($"Служба: {ServiceInstaller.DefaultServiceName}");
+        Console.WriteLine($"Служба: {ServiceInstaller.DefaultServiceName} — " +
+                          (started ? "работает" : "НЕ ЗАПУЩЕНА"));
         Console.WriteLine($"Журнал: {Path.Combine(RcPaths.ServerLogDirectory, "remotecontrol.log")}");
-        Console.WriteLine("Проверка состояния: RemoteControl.Server.exe --status");
+        if (guide is not null)
+        {
+            Console.WriteLine($"Исключения антивируса: {guide}");
+        }
+
+        if (!started)
+        {
+            Console.WriteLine();
+            Console.WriteLine("ЧТО ДЕЛАТЬ, ЕСЛИ СЛУЖБА НЕ ЗАПУСТИЛАСЬ:");
+            Console.WriteLine("  1. Скорее всего запуск заблокировал антивирус (Kaspersky, ESET, Dr.Web…):");
+            Console.WriteLine("     создание службы от SYSTEM — типовое поведение, которое он блокирует.");
+            Console.WriteLine("  2. Добавьте в исключения папки и RemoteControl.Server.exe как «доверенное");
+            Console.WriteLine("     приложение» с отключением контроля активности. Инструкция выше.");
+            Console.WriteLine("  3. Запустите службу повторно: RemoteControl.Server.exe --start");
+            Console.WriteLine("  4. Если причина не в антивирусе, пришлите журнал установки и журнал службы.");
+        }
 
         state.Dispose();
         return started ? 0 : 8;
+    }
+
+    /// <summary>
+    /// Обнаружение средств защиты, запись инструкции по исключениям и,
+    /// если попросили, автоматическое добавление исключений Microsoft Defender.
+    /// </summary>
+    private static string? RunAntivirusStep(InstallOptions options)
+    {
+        Console.WriteLine();
+        Console.WriteLine("--- Средства защиты ---");
+
+        var detected = AntivirusSupport.Detect(out var detectError);
+        if (detectError is not null)
+        {
+            Console.WriteLine($"  Windows Security Center: {detectError}");
+            Console.WriteLine("  Использовано резервное обнаружение по службам и процессам.");
+        }
+
+        if (detected.Count == 0)
+        {
+            Console.WriteLine("  Средства защиты не обнаружены (ни Security Center, ни по службам).");
+        }
+        else
+        {
+            Console.WriteLine($"  Обнаружены средства защиты ({detected.Count}):");
+            foreach (var product in detected)
+            {
+                Console.WriteLine($"    • {product}");
+            }
+        }
+
+        var guideText = AntivirusSupport.BuildGuide(detected, InstallRoot, RcPaths.ServerRoot);
+        var guidePath = AntivirusSupport.WriteGuideFile(RcPaths.ServerRoot, guideText, out var guideError);
+        if (guidePath.Length == 0)
+        {
+            Console.WriteLine($"  Не удалось записать инструкцию по исключениям: {guideError}");
+            guidePath = null;
+        }
+
+        if (options.AddExclusions)
+        {
+            if (AntivirusSupport.IsDefenderManagementAvailable())
+            {
+                var (ok, message) = AntivirusSupport.AddDefenderExclusions(
+                    AntivirusSupport.DefaultExclusionPaths, AntivirusSupport.DefaultExclusionProcesses);
+                Console.WriteLine("  " + message);
+                if (!ok)
+                {
+                    Console.WriteLine("  Добавьте исключения вручную — команды есть в инструкции.");
+                }
+            }
+            else
+            {
+                Console.WriteLine("  Microsoft Defender недоступен — исключения добавьте вручную.");
+            }
+        }
+        else
+        {
+            Console.WriteLine("  Автоматические исключения не запрашивались (--exclusions добавит их для Defender).");
+        }
+
+        if (guidePath is not null)
+        {
+            Console.WriteLine($"  Инструкция по исключениям: {guidePath}");
+        }
+
+        Console.WriteLine("  Добавьте в исключения средства защиты:");
+        foreach (var path in AntivirusSupport.DefaultExclusionPaths)
+        {
+            Console.WriteLine($"    папка:   {path}");
+        }
+
+        Console.WriteLine($"    процесс: {string.Join(", ", AntivirusSupport.DefaultExclusionProcesses)}");
+
+        if (detected.Count > 0)
+        {
+            Console.WriteLine("  Одних исключений папок недостаточно: добавьте RemoteControl.Server.exe");
+            Console.WriteLine("  в «доверенные приложения» и отключите для него контроль активности,");
+            Console.WriteLine("  доступ к реестру и сети, блокировку сетевого трафика.");
+        }
+
+        var hasRealTime = detected.Any(product => product.Enabled) || detected.Count > 0;
+        if (hasRealTime)
+        {
+            Console.WriteLine("  Важно: перед запуском службы добавьте программу в исключения,");
+            Console.WriteLine("  иначе средство защиты может прервать установку или запуск службы.");
+        }
+
+        return guidePath;
+    }
+
+    /// <summary>Первый подходящий адрес сервера для файла-ключа.</summary>
+    private static string ResolveDefaultHost()
+    {
+        var addresses = ServerState.GetLocalAddresses();
+        var preferred = addresses.FirstOrDefault(address => !address.StartsWith("169.254.", StringComparison.Ordinal));
+        return preferred ?? Environment.MachineName;
     }
 
     private static void WriteInitialCredentials(string password)
@@ -138,6 +277,8 @@ public static class Installer
 
     public static int Uninstall(bool purge)
     {
+        using var installLog = InstallLog.Begin();
+
         Console.WriteLine("=== Удаление RemoteControl Server ===");
 
         if (!SessionHelper.IsElevated && !SessionHelper.IsSystem)
@@ -162,6 +303,21 @@ public static class Installer
         Console.WriteLine(message);
 
         RemoveFirewallRule();
+
+        // Снимаем исключения антивируса: оставлять доверенную папку после удаления нельзя.
+        if (AntivirusSupport.IsDefenderManagementAvailable())
+        {
+            var (removed, removeMessage) = AntivirusSupport.RemoveDefenderExclusions(
+                AntivirusSupport.DefaultExclusionPaths, AntivirusSupport.DefaultExclusionProcesses);
+            Console.WriteLine("  " + removeMessage);
+            if (!removed)
+            {
+                Console.WriteLine("  Проверьте исключения вручную: Безопасность Windows → Защита от вирусов → Исключения.");
+            }
+        }
+
+        Console.WriteLine("  Если антивирус настраивался вручную (Kaspersky, ESET и др.),");
+        Console.WriteLine("  удалите добавленные исключения и доверенные приложения самостоятельно.");
 
         if (purge)
         {
@@ -213,6 +369,86 @@ public static class Installer
         var agent = SessionHelper.FindTargetSession();
         Console.WriteLine($"  Интерактивный сеанс: {agent?.DisplayName ?? "не найден"}");
         Console.WriteLine($"  Текущий пользователь процесса: {SessionHelper.GetCurrentProcessUser()}");
+
+        Console.WriteLine();
+        Console.WriteLine("  Средства защиты и исключения:");
+        AntivirusSupport.PrintSummary(Console.WriteLine, verbose: false);
+    }
+
+    /// <summary>
+    /// Управление исключениями антивирусов без установки службы.
+    /// Полезно, когда средство защиты уже заблокировало установку: сначала исключения,
+    /// потом повторный запуск установщика.
+    /// </summary>
+    public static int Exclusions(bool add)
+    {
+        RcPaths.EnsureServerLayout();
+
+        Console.WriteLine(add
+            ? "=== Добавление исключений антивируса для RemoteControl ==="
+            : "=== Снятие исключений антивируса для RemoteControl ===");
+
+        var detected = AntivirusSupport.Detect(out var error);
+        if (error is not null)
+        {
+            Console.WriteLine($"Не удалось опросить Windows Security Center: {error}");
+        }
+        else if (detected.Count == 0)
+        {
+            Console.WriteLine("Антивирусы через Windows Security Center не зарегистрированы.");
+        }
+        else
+        {
+            Console.WriteLine("Обнаружены средства защиты:");
+            foreach (var product in detected)
+            {
+                Console.WriteLine($"  • {product}");
+            }
+        }
+
+        var defenderAvailable = AntivirusSupport.IsDefenderManagementAvailable();
+        var automated = false;
+        if (defenderAvailable)
+        {
+            var (ok, message) = add
+                ? AntivirusSupport.AddDefenderExclusions(AntivirusSupport.DefaultExclusionPaths,
+                    AntivirusSupport.DefaultExclusionProcesses)
+                : AntivirusSupport.RemoveDefenderExclusions(AntivirusSupport.DefaultExclusionPaths,
+                    AntivirusSupport.DefaultExclusionProcesses);
+
+            Console.WriteLine("Microsoft Defender: " + message);
+            automated = ok;
+        }
+        else
+        {
+            Console.WriteLine("Microsoft Defender недоступен (или управляется политикой) — настройте вручную.");
+        }
+
+        var guide = AntivirusSupport.BuildGuide(detected, InstallRoot, RcPaths.ServerRoot);
+        var path = AntivirusSupport.WriteGuideFile(RcPaths.ServerRoot, guide, out var guideError);
+        if (path.Length > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"Инструкция для остальных продуктов: {path}");
+        }
+        else
+        {
+            Console.WriteLine($"Не удалось записать инструкцию: {guideError}");
+        }
+
+        var others = detected.Where(product => !product.IsDefender).ToList();
+        if (add && others.Count > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine("Для этих продуктов автоматическое добавление невозможно —");
+            Console.WriteLine("у них нет публичного API, исключения задаются в их интерфейсе:");
+            foreach (var product in others)
+            {
+                Console.WriteLine($"  • {product.DisplayName} — см. инструкцию выше");
+            }
+        }
+
+        return automated || detected.Count == 0 ? 0 : 1;
     }
 
     public static int CreateKey(string displayName, Permissions permissions, string? host, string? output,
@@ -223,7 +459,7 @@ public static class Installer
         {
             var expires = validDays > 0 ? DateTimeOffset.UtcNow.AddDays(validDays) : (DateTimeOffset?)null;
             var (certificate, envelope) = state.IssueClientKey(displayName, permissions, comment, expires,
-                host ?? "127.0.0.1");
+                string.IsNullOrWhiteSpace(host) ? ResolveDefaultHost() : host);
 
             var path = output ?? Path.Combine(Environment.CurrentDirectory,
                 $"RemoteControl-{SanitizeFileName(displayName)}.rckey");
@@ -435,6 +671,13 @@ public sealed class InstallOptions
     public int Port { get; set; }
     public int DiscoveryPort { get; set; }
     public bool DisableDiscovery { get; set; }
+
+    /// <summary>Добавить исключения Microsoft Defender (поддерживаемый API).</summary>
+    public bool AddExclusions { get; set; }
+
+    /// <summary>Адрес сервера, который записывается в автоматически выпущенный файл-ключ.</summary>
+    public string? ServerHost { get; set; }
+
     public List<string> HostNames { get; } = [];
     public string? CreateKeyFor { get; set; }
 }

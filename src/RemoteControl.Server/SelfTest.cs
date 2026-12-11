@@ -34,6 +34,7 @@ public static class SelfTest
             ("Устройства ввода: перечисление (только чтение)", TestDevices),
             ("Звуковые устройства WASAPI (только чтение)", TestAudioDevices),
             ("Поиск серверов в сети: UDP-слушатель и широковещательный запрос", TestDiscovery),
+            ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Пароли: PBKDF2 и защита секретов DPAPI", TestPasswords),
         };
@@ -555,8 +556,7 @@ public static class SelfTest
         return true;
     }
 
-    private static int FindFreeUdpPort()
-    {
+    private static int FindFreeUdpPort()    {
         using var probe = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
     }
@@ -575,6 +575,81 @@ public static class SelfTest
         Console.WriteLine($"          Текущий пользователь: {Core.Win32.SessionHelper.GetCurrentProcessUser()}");
         return sessions.Count > 0;
     }
+
+    /// <summary>
+    /// Проверка работы со средствами защиты: опрос Windows Security Center, доступность
+    /// управления Microsoft Defender и формирование инструкции по исключениям.
+    /// </summary>
+    private static bool TestAntivirus()
+    {
+        var detected = Install.AntivirusSupport.Detect(out var error);
+
+        if (error is not null)
+        {
+            Console.WriteLine($"          Windows Security Center: {error} (использовано резервное обнаружение)");
+        }
+
+        if (detected.Count == 0)
+        {
+            Console.WriteLine("          Средства защиты не обнаружены ни через Security Center, ни по службам.");
+        }
+        else
+        {
+            Console.WriteLine($"          Обнаружено средств защиты: {detected.Count}");
+            foreach (var product in detected)
+            {
+                Console.WriteLine($"            - {product}");
+            }
+        }
+
+        var defender = Install.AntivirusSupport.IsDefenderManagementAvailable();
+        Console.WriteLine($"          Управление Microsoft Defender доступно: {(defender ? "да" : "нет")}");
+        if (defender)
+        {
+            var (paths, processes) = Install.AntivirusSupport.GetDefenderExclusions();
+            Console.WriteLine($"          Текущие исключения Defender: папок {paths.Count}, процессов {processes.Count}");
+        }
+
+        // Инструкция формируется всегда и должна содержать ключевые пункты.
+        var guide = Install.AntivirusSupport.BuildGuide(detected, InstallRootForTest, DataRootForTest);
+        Assert(guide.Contains("RemoteControl.Server.exe", StringComparison.Ordinal),
+            "в инструкции нет исключаемого процесса");
+        Assert(guide.Contains("доверенн", StringComparison.OrdinalIgnoreCase) ||
+               guide.Contains("Trusted", StringComparison.OrdinalIgnoreCase),
+            "в инструкции нет раздела о доверенных приложениях");
+        Assert(guide.Contains(DataRootForTest, StringComparison.Ordinal),
+            "в инструкции нет каталога данных");
+
+        // Инструкция должна записываться на диск.
+        var directory = Path.Combine(Path.GetTempPath(), "rc-antivirus-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var path = Install.AntivirusSupport.WriteGuideFile(directory, guide, out var writeError);
+            Assert(path.Length > 0 && File.Exists(path), "инструкция не записана: " + writeError);
+            Assert(new FileInfo(path).Length > 500, "файл инструкции подозрительно мал");
+            Console.WriteLine($"          Инструкция по исключениям: {Path.GetFileName(path)} " +
+                              $"({new FileInfo(path).Length} байт, продуктов учтено {detected.Count})");
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+            catch
+            {
+                // временный каталог
+            }
+        }
+
+        return true;
+    }
+
+    private const string InstallRootForTest = @"C:\Program Files\RemoteControl";
+    private const string DataRootForTest = @"C:\ProgramData\RemoteControl";
 
     private static bool TestPasswords()
     {

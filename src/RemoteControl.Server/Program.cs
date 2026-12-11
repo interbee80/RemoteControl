@@ -52,6 +52,8 @@ internal static class Program
                     Port = options.Port,
                     DiscoveryPort = options.DiscoveryPort,
                     DisableDiscovery = options.DisableDiscovery,
+                    AddExclusions = options.AddExclusions,
+                    ServerHost = options.ServerHost,
                 };
                 installOptions.HostNames.AddRange(options.HostNames);
                 installOptions.CreateKeyFor = options.KeyFor;
@@ -95,6 +97,12 @@ internal static class Program
 
             case "discover":
                 return RunDiscover(options);
+
+            case "exclusions":
+                return Installer.Exclusions(add: true);
+
+            case "remove-exclusions":
+                return Installer.Exclusions(add: false);
 
             case "agent":
                 return RunAgent(options);
@@ -392,6 +400,7 @@ internal sealed class CommandLine
     public string? DataDirectory { get; private set; }
     public int DiscoveryPort { get; private set; }
     public bool DisableDiscovery { get; private set; }
+    public bool AddExclusions { get; private set; }
     public string? PipeName { get; private set; }
     public int SessionId { get; private set; } = -1;
     public int ParentProcessId { get; private set; }
@@ -488,6 +497,13 @@ internal sealed class CommandLine
                 case "--no-discovery":
                     result.DisableDiscovery = true;
                     break;
+                case "--exclusions":
+                    result.AddExclusions = true;
+                    if (result.Mode == "service") { result.Mode = "exclusions"; }
+                    break;
+                case "--remove-exclusions":
+                    result.Mode = "remove-exclusions";
+                    break;
                 case "--key-for":
                     result.KeyFor = Next(args, ref i);
                     break;
@@ -544,15 +560,31 @@ internal sealed class CommandLine
 
             Установка и обслуживание:
               --install [--port 7443] [--discovery-port 54320] [--hostname myhost]
-                        [--key-for "Имя оператора"] [--no-discovery]
+                        [--key-for "Имя оператора"] [--host 10.0.0.5]
+                        [--no-discovery] [--exclusions]
                   Копирует файлы в Program Files, выпускает корневой УЦ и сертификат сервера,
-                  создаёт службу от имени SYSTEM с автозапуском, открывает порты в фаерволе
-                  (TCP для подключений и UDP для поиска серверов в сети),
-                  при --key-for сразу создаёт файл-ключ.
+                  проверяет средства защиты, создаёт службу от имени SYSTEM с автозапуском,
+                  открывает порты в фаерволе (TCP для подключений и UDP для поиска серверов),
+                  запускает службу и проверяет, что она действительно работает,
+                  при --key-for сразу создаёт файл-ключ (адрес берётся из --host).
                   --no-discovery отключает ответы на UDP-поиск.
-              --uninstall [--purge]   Остановить и удалить службу (--purge — вместе с данными).
+                  --exclusions добавляет исключения Microsoft Defender (см. ниже).
+              --uninstall [--purge]   Остановить и удалить службу (--purge — вместе с данными),
+                                      добавить исключения антивируса будут сняты.
               --start | --stop        Управление службой.
-              --status                Состояние службы, порт, сертификат, сеансы.
+              --status                Состояние службы, порт, сертификат, сеансы,
+                                      обнаруженные антивирусы и наличие исключений.
+
+            Антивирусы и EDR (важно при установке):
+              --exclusions            Добавить исключения Microsoft Defender и записать инструкцию
+                                      для остальных продуктов (можно вместе с --install).
+              --remove-exclusions     Снять добавленные исключения.
+                  Универсального API для исключений не существует: поддерживаемо настраивается
+                  только Microsoft Defender. Для Kaspersky, ESET, Dr.Web, Bitdefender и других
+                  создаётся файл ANTIVIRUS-EXCLUSIONS.txt с точной инструкцией — им нужны и
+                  исключения папок, и «доверенное приложение» с отключением контроля активности.
+                  Признак блокировки: установка обрывается без сообщения (код 0x40000015),
+                  в журнале событий появляются записи провайдера avp (Kaspersky).
 
             Поиск серверов в локальной сети:
               --discovery-port <порт> Порт UDP-обнаружения (по умолчанию 54320).

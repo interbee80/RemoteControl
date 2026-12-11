@@ -232,6 +232,50 @@ internal static class ServiceInstaller
         }
     }
 
+    /// <summary>
+    /// Запустить службу и дождаться состояния «работает».
+    /// Если служба сразу останавливается, это почти всегда блокировка средствами защиты:
+    /// сообщение об этом содержит подсказку, где искать инструкцию по исключениям.
+    /// </summary>
+    public static (bool Success, string Message) StartAndWait(string serviceName = DefaultServiceName,
+        int timeoutSeconds = 25)
+    {
+        var (started, message) = Start(serviceName);
+        if (!started)
+        {
+            return (false, message);
+        }
+
+        var attempts = Math.Max(4, timeoutSeconds * 2);
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            Thread.Sleep(500);
+            var (installed, state) = GetStatus(serviceName);
+            if (!installed)
+            {
+                return (false, "Служба исчезла из диспетчера служб.");
+            }
+
+            if (state == Scm.SERVICE_RUNNING)
+            {
+                return (true, "Служба запущена и работает.");
+            }
+
+            if (state == Scm.SERVICE_STOPPED && attempt >= 2)
+            {
+                return (false,
+                    "Служба остановилась сразу после запуска. Чаще всего это блокировка средствами " +
+                    "защиты (антивирус/EDR): процессу не дали создать службу или запуститься. " +
+                    "Проверьте журнал установки и добавьте программу в исключения — " +
+                    "инструкция в файле ANTIVIRUS-EXCLUSIONS.txt в каталоге данных.");
+            }
+        }
+
+        var (_, lastState) = GetStatus(serviceName);
+        return (false, $"Служба не перешла в состояние «работает» за {timeoutSeconds} с " +
+                       $"(текущее состояние: {DescribeState(lastState)}).");
+    }
+
     public static (bool Success, string Message) StopService(string serviceName = DefaultServiceName)
     {
         var scm = Scm.OpenSCManager(null, null, Scm.SC_MANAGER_CONNECT);

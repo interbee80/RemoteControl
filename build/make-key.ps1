@@ -25,7 +25,9 @@ param(
     [int]$Days = 730,
 
     # Адрес сервера, который будет записан в файл-ключ.
-    [string]$Host = '127.0.0.1',
+    # Имя -ServerHost выбрано намеренно: $Host — автоматическая переменная PowerShell.
+    [Alias('Host')]
+    [string]$ServerHost,
 
     # Куда сохранить файл (по умолчанию — текущий каталог).
     [string]$OutFile,
@@ -46,7 +48,8 @@ if (-not (Test-Path $serverExe)) {
     throw 'Не найден RemoteControl.Server.exe.'
 }
 
-$arguments = @('--create-key', $Name, '--permissions', $Permissions, '--days', $Days, '--host', $Host)
+$arguments = @('--create-key', $Name, '--permissions', $Permissions, '--days', $Days)
+if ($ServerHost) { $arguments += @('--host', $ServerHost) }
 if ($OutFile) { $arguments += @('--out', $OutFile) }
 if ($Comment) { $arguments += @('--comment', $Comment) }
 
