@@ -127,11 +127,18 @@ public sealed class ServerState : IDisposable
         var serverCertificate = CertificateFactory.CreateSelfSignedServer(
             $"{config.ServerName} RemoteControl Server", hosts.Distinct(), options);
         SaveServerCertificate(serverCertificate);
+        serverCertificate.Dispose();
+
+        // Перечитываем сертификат из файла так же, как это будет при следующих запусках:
+        // у только что созданного экземпляра ключ эфемерный, а SChannel такие не принимает.
+        var savedPassword = ReadSecret(RcPaths.ServerSecretFile);
+        var forTls = CertificateFactory.LoadPfxForTls(File.ReadAllBytes(RcPaths.ServerPfxFile), savedPassword,
+            machineKeySet: true);
 
         Log.Info($"Создан самоподписанный сертификат сервера (SAN: {string.Join(", ", hosts.Distinct())}).",
             nameof(ServerState));
 
-        return (serverCertificate, true);
+        return (forTls, true);
     }
 
     private static (AuthPolicy Policy, string? InitialPassword, bool Created) LoadOrCreateAuthPolicy(bool createIfMissing)

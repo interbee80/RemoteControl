@@ -63,6 +63,11 @@
                             Click="OnToggleFullscreen" />
                     <Button x:Name="FitButton" Content="Масштаб: вписать" Style="{StaticResource ToolButton}"
                             Click="OnToggleFit" />
+                    <Border Width="1" Background="{StaticResource EdgeBrush}" Margin="4,2,8,2" />
+
+                    <Button Content="Обновить сервер…" Style="{StaticResource ToolButton}"
+                            Command="{Binding UpdateServerCommand}"
+                            ToolTip="Отправить на сервер пакет обновления (zip из --make-package). Требуется право Update." />
                 </StackPanel>
             </ScrollViewer>
         </Border>

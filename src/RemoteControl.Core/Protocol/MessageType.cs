@@ -28,6 +28,12 @@ public enum MessageType : ushort
     VideoFrame = 0x0021,
     InputEvent = 0x0030,
     AudioFrame = 0x0050,
+
+    /// <summary>
+    /// Пакет автообновления сервера: payload — zip целиком, манифест с версией и
+    /// контрольными суммами файлов лежит внутри архива (update.json).
+    /// </summary>
+    UpdatePackage = 0x0060,
 }
 
 /// <summary>Флаги кадра.</summary>

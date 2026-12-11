@@ -567,8 +567,69 @@ public sealed class ServerHost : IAsyncDisposable
                     .ConfigureAwait(false);
                 break;
             }
+
+            case MessageType.UpdatePackage:
+            {
+                session.AccountReceivedBytes(message.Payload.Length);
+                await HandleUpdateAsync(session, message.Payload).ConfigureAwait(false);
+                break;
+            }
         }
     }
+
+    /// <summary>
+    /// Приём пакета обновления от клиента: проверка прав, версии и контрольных сумм,
+    /// затем запуск подмены файлов отдельным процессом.
+    /// </summary>
+    private async Task HandleUpdateAsync(ClientSession session, byte[] payload)
+    {
+        if (!session.Has(Permissions.Update))
+        {
+            Log.Warn($"{session.ClientName}: попытка обновления без права Update.", nameof(ServerHost));
+            await NotifyAsync(session, "warning", "Недостаточно прав для обновления сервера.").ConfigureAwait(false);
+            return;
+        }
+
+        if (!_state.Config.AllowUpdates)
+        {
+            await NotifyAsync(session, "warning", "Приём обновлений отключён в настройках сервера.").ConfigureAwait(false);
+            return;
+        }
+
+        if (!Update.UpdateApplier.TryStage(payload, Version, out var staged, out var error))
+        {
+            Log.Warn($"{session.ClientName}: обновление отклонено — {error}", nameof(ServerHost));
+            await NotifyAsync(session, "error", "Обновление отклонено: " + error).ConfigureAwait(false);
+            return;
+        }
+
+        var target = Path.GetFullPath(AppContext.BaseDirectory);
+        if (!Update.UpdateApplier.TryStartDetached(staged!, target, Environment.ProcessId, out var startError))
+        {
+            await NotifyAsync(session, "error", "Не удалось запустить обновление: " + startError).ConfigureAwait(false);
+            return;
+        }
+
+        var message = $"Пакет {staged!.Manifest.Version} принят и проверен. " +
+                      "Сервер перезапустится через несколько секунд — подключитесь заново.";
+        Log.Info(message, nameof(ServerHost));
+        await NotifyAsync(session, "warning", message).ConfigureAwait(false);
+
+        // Если этот сервер зарегистрирован как служба, остановит её применяющий процесс
+        // через SCM. В портативном режиме службы нет — завершаемся сами, чтобы обновление
+        // не ждало нас впустую.
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2000).ConfigureAwait(false);
+            if (Update.UpdateApplier.FindServiceForDirectory(AppContext.BaseDirectory) is null)
+            {
+                _cts.Cancel();
+            }
+        });
+    }
+
+    private Task NotifyAsync(ClientSession session, string level, string text)
+        => session.SendEventAsync(RpcEvents.Notification, new NotificationDto { Level = level, Text = text });
 
     // ---------------------------------------------------------------- RPC от клиента
 

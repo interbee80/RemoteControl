@@ -40,6 +40,9 @@ public sealed class ServerConfig
     /// <summary>Разрешить отправку Ctrl+Alt+Del.</summary>
     public bool AllowSendSas { get; set; } = true;
 
+    /// <summary>Разрешить приём пакетов обновления от клиента (право Update).</summary>
+    public bool AllowUpdates { get; set; } = true;
+
     /// <summary>Значение авто-восстановления устройств по умолчанию, с (0 — при завершении сеанса).</summary>
     public int DeviceAutoRestoreSeconds { get; set; } = 0;
 

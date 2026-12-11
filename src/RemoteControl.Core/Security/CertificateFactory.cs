@@ -104,22 +104,28 @@ public static class CertificateFactory
     /// <summary>
     /// Загрузка сертификата для TLS. SChannel (в отличие от криптографических операций) не умеет
     /// работать с эфемерными ключами — выдаёт SEC_E_NO_CREDENTIALS, поэтому ключ размещается
-    /// во временном контейнере хранилища ключей.
+    /// в хранилище ключей Windows. Если машинное хранилище недоступно (нет прав), берём
+    /// пользовательское: главное — ключ должен быть не эфемерным.
     /// </summary>
     public static X509Certificate2 LoadPfxForTls(byte[] pfx, string? password, bool machineKeySet = false)
     {
         var passwordText = password ?? string.Empty;
-        var flags = X509KeyStorageFlags.Exportable |
-                    (machineKeySet ? X509KeyStorageFlags.MachineKeySet : X509KeyStorageFlags.UserKeySet);
+        var userFlags = X509KeyStorageFlags.Exportable | X509KeyStorageFlags.UserKeySet;
+
+        if (!machineKeySet)
+        {
+            return X509CertificateLoader.LoadPkcs12(pfx, passwordText, userFlags);
+        }
+
         try
         {
-            return X509CertificateLoader.LoadPkcs12(pfx, passwordText, flags);
+            return X509CertificateLoader.LoadPkcs12(pfx, passwordText,
+                X509KeyStorageFlags.Exportable | X509KeyStorageFlags.MachineKeySet);
         }
         catch (CryptographicException)
         {
-            // Нет доступа к хранилищу ключей (например, ограниченная среда):
-            // возвращаем эфемерный ключ, чтобы сертификат хотя бы можно было прочитать.
-            return LoadPfx(pfx, passwordText, machineKeySet);
+            // Нет прав на машинное хранилище ключей — работаем через пользовательское.
+            return X509CertificateLoader.LoadPkcs12(pfx, passwordText, userFlags);
         }
     }
 

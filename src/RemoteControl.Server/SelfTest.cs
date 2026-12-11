@@ -37,6 +37,7 @@ public static class SelfTest
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
+            ("Пакет обновления: сборка, манифест, контрольные суммы", TestUpdatePackage),
         };
 
         foreach (var (name, body) in checks)
@@ -682,6 +683,72 @@ public static class SelfTest
         Assert(!unknownKey.Success, "неизвестный файл-ключ принят");
 
         return true;
+    }
+
+    private static bool TestUpdatePackage()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rc-update-" + Guid.NewGuid().ToString("N")[..8]);
+        var source = Path.Combine(root, "src");
+        var target = Path.Combine(root, "dst");
+        Directory.CreateDirectory(source);
+
+        try
+        {
+            // Имитируем каталог программы: два файла программы плюс данные и журнал,
+            // которые в пакет попасть не должны.
+            File.WriteAllBytes(Path.Combine(source, "RemoteControl.Server.exe"), [0x4D, 0x5A, 0x01, 0x02]);
+            File.WriteAllText(Path.Combine(source, "RemoteControl.Core.dll"), new string('x', 4096));
+            File.WriteAllText(Path.Combine(source, "server.json"), "{}");
+            Directory.CreateDirectory(Path.Combine(source, "logs"));
+            File.WriteAllText(Path.Combine(source, "logs", "remotecontrol.log"), "log");
+
+            var packagePath = Path.Combine(root, "update.zip");
+            var manifest = Core.Update.UpdatePackage.Create(source, "1.1.0", packagePath);
+            Assert(manifest.Files.Count == 2, $"в пакет попало файлов: {manifest.Files.Count}, ожидалось 2");
+            Assert(Core.Update.UpdatePackage.IsNewer("1.1.0", "1.0.0"), "1.1.0 не считается новее 1.0.0");
+            Assert(Core.Update.UpdatePackage.IsNewer("1.0.1", "1.0.0"), "1.0.1 не считается новее 1.0.0");
+            Assert(!Core.Update.UpdatePackage.IsNewer("1.0.0", "1.0.0"), "одинаковые версии считаются новее");
+            Assert(!Core.Update.UpdatePackage.IsNewer("0.9.0", "1.0.0"), "старая версия считается новее");
+
+            var package = File.ReadAllBytes(packagePath);
+            Assert(Core.Update.UpdatePackage.TryReadManifest(package, out var read, out var readError) &&
+                   read is not null,
+                "манифест не читается: " + readError);
+            Assert(read!.Version == "1.1.0", $"версия в манифесте: {read.Version}");
+
+            Assert(Core.Update.UpdatePackage.TryExtract(package, target, out var extracted, out var extractError),
+                "пакет не распаковывается: " + extractError);
+            Assert(Core.Update.UpdatePackage.VerifyDirectory(target, extracted!, out _),
+                "распакованные файлы не проходят проверку");
+
+            // Подмена содержимого после распаковки должна обнаруживаться.
+            File.WriteAllText(Path.Combine(target, "RemoteControl.Core.dll"), new string('y', 4096));
+            Assert(!Core.Update.UpdatePackage.VerifyDirectory(target, extracted!, out _),
+                "подмена файла не обнаружена");
+
+            // Испорченный архив не принимается (ни разбором, ни проверкой сумм).
+            var broken = (byte[])package.Clone();
+            broken[^1] ^= 0xFF;
+            Assert(!Core.Update.UpdatePackage.TryExtract(broken, Path.Combine(root, "bad"), out _, out _),
+                "испорченный архив принят");
+
+            // Не zip — тоже отказ, а не исключение.
+            Assert(!Core.Update.UpdatePackage.TryReadManifest(new byte[512], out _, out _),
+                "произвольные данные приняты за пакет");
+
+            return true;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch
+            {
+                // временный каталог
+            }
+        }
     }
 
     private static void Assert(bool condition, string message)

@@ -172,6 +172,9 @@ public static class Elevation
     /// <summary>Нужны ли права администратора для указанного режима.</summary>
     public static bool ModeNeedsElevation(string mode) => mode switch
     {
+        // apply-update намеренно НЕ в списке: обновление запускает служебный процесс, который
+        // наследует права уже работающего сервера (служба — SYSTEM, консольный режим — как есть).
+        // Запрос UAC здесь означал бы появление окна «разрешите изменения» в момент обновления.
         "install" or "uninstall" or "start" or "stop" or "menu" or "exclusions" or "remove-exclusions"
             or "new-key" or "keys" or "remove-key" or "set-password" => true,
         _ => false,

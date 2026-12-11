@@ -33,9 +33,12 @@ public enum Permissions
     SendSas = 1 << 7,
     ManagePeers = 1 << 8,
 
+    /// <summary>Отправка пакета обновления сервера.</summary>
+    Update = 1 << 9,
+
     Observer = View | Clipboard,
     Operator = View | Control | Clipboard | AudioListen | AudioTalk | SendSas,
-    Full = View | Control | Clipboard | AudioListen | AudioTalk | Devices | Power | SendSas | ManagePeers,
+    Full = View | Control | Clipboard | AudioListen | AudioTalk | Devices | Power | SendSas | ManagePeers | Update,
 }
 
 /// <summary>Запрос клиента на подключение.</summary>

@@ -50,6 +50,9 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
     private double _kbps;
     private int _latencyMs;
     private bool _isController;
+
+    /// <summary>Права, выданные сервером при подключении.</summary>
+    private Permissions _permissions;
     private bool _deviceLocked;
     private string _selectedPreset = QualityPresets.Balanced;
     private int _jpegQuality = 70;
@@ -85,6 +88,7 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         ScreenshotCommand = new RelayCommand(SaveScreenshot, () => IsConnected && _assembler.Width > 0);
         RequestKeyFrameCommand = new AsyncRelayCommand(RequestKeyFrameAsync, () => IsConnected);
         RefreshStatsCommand = new AsyncRelayCommand(UpdateStatsAsync, () => IsConnected);
+        UpdateServerCommand = new AsyncRelayCommand(SendServerUpdateAsync, () => IsConnected && CanUpdateServer);
     }
 
     public SessionProfileViewModel Profile { get; }
@@ -175,6 +179,9 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
     }
 
     public string ControlStateText => IsController ? "Управление: вы" : "Только просмотр (управляет другой оператор)";
+
+    /// <summary>Сервер разрешил обновление этому сеансу.</summary>
+    public bool CanUpdateServer => (_permissions & Permissions.Update) == Permissions.Update;
 
     public bool DeviceLocked
     {
@@ -305,6 +312,9 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
     public AsyncRelayCommand RequestKeyFrameCommand { get; }
     public AsyncRelayCommand RefreshStatsCommand { get; }
 
+    /// <summary>Отправка пакета обновления сервера (нужно право Update).</summary>
+    public AsyncRelayCommand UpdateServerCommand { get; }
+
     public IReadOnlyList<QualityPresetItem> Presets { get; } = QualityPresetItem.All;
 
     /// <summary>Кадр обновлён (вызывается в потоке UI).</summary>
@@ -347,6 +357,9 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
                 ? sslStream.SslProtocol.ToString()
                 : "TLS";
             StatusText = $"Подключено к «{hello.ServerName}» ({tlsProtocol})";
+
+            _permissions = hello.Permissions;
+            OnPropertyChanged(nameof(CanUpdateServer));
 
             var windowSessionId = hello.SessionId;
             IsController = hello.ControllerClientId is null || hello.ControllerClientId == windowSessionId;
@@ -574,6 +587,7 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         ScreenshotCommand.RaiseCanExecuteChanged();
         RequestKeyFrameCommand.RaiseCanExecuteChanged();
         RefreshStatsCommand.RaiseCanExecuteChanged();
+        UpdateServerCommand.RaiseCanExecuteChanged();
     }
 
     private void OnSessionClosed(string code, string? reason)
@@ -914,6 +928,79 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         catch (Exception ex)
         {
             AddLog("Опорный кадр: " + ex.Message);
+        }
+    }
+
+    // ---------------------------------------------------------------- обновление сервера
+
+    /// <summary>
+    /// Отправить на сервер пакет обновления: клиент выбирает zip, сервер сам проверяет
+    /// версию и контрольные суммы, после чего заменяет файлы и перезапускает службу.
+    /// </summary>
+    private async Task SendServerUpdateAsync()
+    {
+        if (_session is null || _sessionCts is null)
+        {
+            return;
+        }
+
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Пакет обновления сервера",
+            Filter = "Пакет обновления (*.zip)|*.zip|Все файлы (*.*)|*.*",
+            CheckFileExists = true,
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        byte[] package;
+        try
+        {
+            package = File.ReadAllBytes(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Не удалось прочитать пакет:\n\n" + ex.Message, "RemoteControl",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        if (!Core.Update.UpdatePackage.TryReadManifest(package, out var manifest, out var error))
+        {
+            MessageBox.Show("Это не пакет обновления RemoteControl:\n\n" + error, "RemoteControl",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        var answer = MessageBox.Show(
+            $"Отправить обновление на сервер «{Profile.Name}»?\n\n" +
+            $"Новая версия: {manifest!.Version}\n" +
+            $"Файлов: {manifest.Files.Count} ({manifest.TotalSize / 1024} КБ)\n" +
+            $"Передача: {package.Length / 1024} КБ\n\n" +
+            "Сервер проверит контрольные суммы, заменит файлы и перезапустит службу. " +
+            "Соединение прервётся — подключитесь заново.",
+            "RemoteControl — обновление сервера", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        try
+        {
+            AddLog($"Отправка обновления {manifest.Version} ({package.Length / 1024} КБ)…");
+            await _session.SendUpdatePackageAsync(package, _sessionCts.Token).ConfigureAwait(true);
+            NotificationText = "Пакет отправлен: сервер обновляется и перезапустится";
+            AddLog("Пакет отправлен. Сервер проверит его и перезапустится.");
+        }
+        catch (Exception ex)
+        {
+            AddLog("Обновление не отправлено: " + ex.Message);
+            MessageBox.Show("Не удалось отправить обновление:\n\n" + ex.Message, "RemoteControl",
+                MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

@@ -124,6 +124,12 @@ internal static class Program
             case "set-password":
                 return Installer.SetPassword(options.Password);
 
+            case "apply-update":
+                return RunApplyUpdate(options);
+
+            case "make-package":
+                return RunMakePackage(options);
+
             case "selftest":
                 ConfigureConsoleLogging();
                 return SelfTest.Run();
@@ -420,6 +426,129 @@ internal static class Program
         }
     }
 
+    // ---------------------------------------------------------------- обновление
+
+    /// <summary>
+    /// Применить подготовленное обновление. Вызывается отдельным процессом (копией exe
+    /// из временного каталога), потому что работающий файл программы заменить нельзя.
+    /// </summary>
+    private static int RunApplyUpdate(CommandLine options)
+    {
+        // Журналируем до любых проверок: даже отказ должен быть виден в logs\update.log,
+        // иначе неудачное обновление выглядит как «ничего не произошло».
+        Log.Configure(RcPaths.ServerLogDirectory, "update", LogLevel.Info, echoToConsole: true);
+
+        if (string.IsNullOrWhiteSpace(options.UpdatePath))
+        {
+            Log.Error("Не указан каталог обновления: --apply-update <каталог> [--target <каталог>]",
+                "UPDATE");
+            return 2;
+        }
+
+        var staging = Path.GetFullPath(options.UpdatePath!);
+        if (!Directory.Exists(staging))
+        {
+            // Разрешаем передать сам zip: распакуем в каталог данных с проверкой сумм.
+            // Именно в каталог данных, а не во временный: содержимое понадобится
+            // применяющему процессу уже после того, как этот процесс завершится.
+            if (!File.Exists(staging) || !staging.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                Log.Error($"Каталог или пакет обновления не найден: {staging}", "UPDATE");
+                return 2;
+            }
+
+            Directory.CreateDirectory(Update.UpdateApplier.UpdatesDirectory);
+            var unpacked = Path.Combine(Update.UpdateApplier.UpdatesDirectory, "staging-manual");
+            if (!Core.Update.UpdatePackage.TryExtract(File.ReadAllBytes(staging), unpacked,
+                    out var extracted, out var extractError))
+            {
+                Log.Error($"Пакет не принят: {extractError}", "UPDATE");
+                return 1;
+            }
+
+            File.WriteAllText(Path.Combine(unpacked, Core.Update.UpdatePackage.ManifestName),
+                System.Text.Json.JsonSerializer.Serialize(extracted,
+                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
+                new System.Text.UTF8Encoding(false));
+            Log.Info($"Пакет распакован: версия {extracted!.Version}, файлов {extracted.Files.Count}", "UPDATE");
+            staging = unpacked;
+        }
+
+        string target;
+        if (!string.IsNullOrWhiteSpace(options.TargetDirectory))
+        {
+            target = Path.GetFullPath(options.TargetDirectory!);
+        }
+        else
+        {
+            var serviceName = Update.UpdateApplier.FindServiceForDirectory(AppContext.BaseDirectory);
+            target = serviceName is not null ? Path.GetFullPath(AppContext.BaseDirectory) : Installer.InstallRoot;
+        }
+
+        var manifestPath = Path.Combine(staging, Core.Update.UpdatePackage.ManifestName);
+        if (!File.Exists(manifestPath))
+        {
+            Log.Error($"В каталоге обновления нет {Core.Update.UpdatePackage.ManifestName}.", "UPDATE");
+            return 1;
+        }
+
+        var manifest = System.Text.Json.JsonSerializer.Deserialize<Core.Update.UpdateManifest>(
+            File.ReadAllText(manifestPath, System.Text.Encoding.UTF8));
+
+        // Обновляем сами себя: работающий exe заменить нельзя, поэтому применяет копия
+        // из временного каталога (тот же путь, что и при обновлении по пакету от клиента).
+        if (manifest is not null &&
+            string.Equals(
+                Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar),
+                target.TrimEnd(Path.DirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            Log.Info("Обновляется текущая установка — запускаю применяющий процесс отдельно.", "UPDATE");
+            if (!Update.UpdateApplier.TryStartDetachedFromDirectory(staging, manifest, target,
+                    Environment.ProcessId, out var startError))
+            {
+                Log.Error($"Не удалось запустить обновление: {startError}", "UPDATE");
+                return 1;
+            }
+
+            Log.Info("Обновление выполняется в отдельном процессе, этот можно закрыть.", "UPDATE");
+            return 0;
+        }
+
+        return Update.UpdateApplier.Apply(staging, target, options.WaitProcessId);
+    }
+
+    /// <summary>Собрать пакет обновления из каталога программы.</summary>
+    private static int RunMakePackage(CommandLine options)
+    {
+        var source = string.IsNullOrWhiteSpace(options.SourceDirectory)
+            ? Path.GetFullPath(AppContext.BaseDirectory)
+            : Path.GetFullPath(options.SourceDirectory!);
+
+        var version = string.IsNullOrWhiteSpace(options.PackageVersion)
+            ? typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.0.0"
+            : options.PackageVersion!;
+
+        var output = options.Output ?? Path.Combine(Environment.CurrentDirectory,
+            $"RemoteControl-update-{version}.zip");
+
+        try
+        {
+            var manifest = Core.Update.UpdatePackage.Create(source, version, output);
+            Console.WriteLine($"Пакет обновления создан: {Path.GetFullPath(output)}");
+            Console.WriteLine($"  Версия:   {manifest.Version}");
+            Console.WriteLine($"  Файлов:   {manifest.Files.Count}");
+            Console.WriteLine($"  Размер:   {new FileInfo(output).Length / 1024} КБ");
+            Console.WriteLine($"  Источник: {source}");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Не удалось собрать пакет: {ex.Message}");
+            return 1;
+        }
+    }
+
     private static void ConfigureConsoleLogging()
         => Log.Configure(RcPaths.ServerLogDirectory, "remotecontrol-cli", LogLevel.Info, echoToConsole: true);
 
@@ -458,6 +587,21 @@ internal sealed class CommandLine
 
     /// <summary>Размер файла-ключа в байтах (0 — случайный в диапазоне 64…128).</summary>
     public int Bytes { get; private set; }
+
+    /// <summary>Каталог подготовленного обновления (режим --apply-update).</summary>
+    public string? UpdatePath { get; private set; }
+
+    /// <summary>Каталог программы, который заменяется обновлением.</summary>
+    public string? TargetDirectory { get; private set; }
+
+    /// <summary>PID процесса, завершения которого ждёт применяющий обновление.</summary>
+    public int WaitProcessId { get; private set; }
+
+    /// <summary>Каталог, из которого собирается пакет обновления.</summary>
+    public string? SourceDirectory { get; private set; }
+
+    /// <summary>Версия, записываемая в манифест пакета.</summary>
+    public string? PackageVersion { get; private set; }
 
     public List<string> HostNames { get; } = [];
 
@@ -508,6 +652,25 @@ internal sealed class CommandLine
                     break;
                 case "--set-password":
                     result.Mode = "set-password";
+                    break;
+                case "--apply-update":
+                    result.Mode = "apply-update";
+                    result.UpdatePath = Next(args, ref i);
+                    break;
+                case "--make-package":
+                    result.Mode = "make-package";
+                    break;
+                case "--target":
+                    result.TargetDirectory = Next(args, ref i);
+                    break;
+                case "--wait-pid":
+                    result.WaitProcessId = ParseInt(Next(args, ref i), 0);
+                    break;
+                case "--source":
+                    result.SourceDirectory = Next(args, ref i);
+                    break;
+                case "--version":
+                    result.PackageVersion = Next(args, ref i);
                     break;
                 case "--purge":
                     result.Purge = true;
@@ -658,6 +821,17 @@ internal sealed class CommandLine
               --remove-key <файл>     Удалить файл-ключ (он сразу перестаёт действовать).
                   Третий способ — учётная запись Windows самого сервера: клиент вводит
                   логин/пароль, сервер проверяет LogonUser и членство в «Администраторы».
+
+            Обновление сервера:
+              --make-package [--source <каталог>] [--version 1.1.0] [--out update.zip]
+                  Собрать пакет обновления: zip с программой и манифестом update.json
+                  (версия + SHA-256 каждого файла). Клиент отправляет пакет по каналу,
+                  сервер проверяет версию и контрольные суммы, затем заменяет файлы
+                  и перезапускает службу; при неудаче откатывается из резервной копии.
+                  Право на обновление — Update (входит в Full), отключается ключом
+                  allowUpdates в server.json.
+              --apply-update <каталог> [--target <каталог>] [--wait-pid <pid>]
+                  Применить уже подготовленный пакет вручную (без клиента).
 
             Отладка:
               --console [--data-dir C:\RC] [--port 7443] [--discovery-port 54320]

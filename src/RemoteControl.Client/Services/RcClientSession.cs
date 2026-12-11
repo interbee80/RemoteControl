@@ -221,6 +221,16 @@ public sealed class RcClientSession : IAsyncDisposable
         await connection.SendRawAsync(MessageType.AudioFrame, payload, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Отправить пакет обновления сервера (zip с манифестом внутри).</summary>
+    public async Task SendUpdatePackageAsync(ReadOnlyMemory<byte> package, CancellationToken cancellationToken)
+    {
+        var connection = _connection?.Connection
+                         ?? throw new InvalidOperationException("Соединение не установлено.");
+
+        Log.Info($"Отправка пакета обновления: {package.Length / 1024} КБ", nameof(RcClientSession));
+        await connection.SendRawAsync(MessageType.UpdatePackage, package, cancellationToken).ConfigureAwait(false);
+    }
+
     public Task<TimeSpan?> MeasureLatencyAsync(CancellationToken cancellationToken)
         => _connection?.Connection.MeasureRoundtripAsync(cancellationToken) ?? Task.FromResult<TimeSpan?>(null);
 
