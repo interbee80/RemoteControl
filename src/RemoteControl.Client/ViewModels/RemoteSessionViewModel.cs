@@ -53,7 +53,7 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>Права, выданные сервером при подключении.</summary>
     private Permissions _permissions;
-    private bool _deviceLocked;
+
     private string _selectedPreset = QualityPresets.Balanced;
     private int _jpegQuality = 70;
     private int _maxFps = 20;
@@ -83,7 +83,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         ReconnectCommand = new AsyncRelayCommand(ReconnectAsync, () => !IsConnecting);
         CtrlAltDelCommand = new AsyncRelayCommand(SendCtrlAltDelAsync, () => IsConnected);
         LockWorkstationCommand = new AsyncRelayCommand(LockWorkstationAsync, () => IsConnected);
-        ToggleDeviceLockCommand = new AsyncRelayCommand(ToggleDeviceLockAsync, () => IsConnected);
         RequestControlCommand = new AsyncRelayCommand(RequestControlAsync, () => IsConnected && !IsController);
         ScreenshotCommand = new RelayCommand(SaveScreenshot, () => IsConnected && _assembler.Width > 0);
         RequestKeyFrameCommand = new AsyncRelayCommand(RequestKeyFrameAsync, () => IsConnected);
@@ -182,12 +181,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>Сервер разрешил обновление этому сеансу.</summary>
     public bool CanUpdateServer => (_permissions & Permissions.Update) == Permissions.Update;
-
-    public bool DeviceLocked
-    {
-        get => _deviceLocked;
-        private set => SetProperty(ref _deviceLocked, value);
-    }
 
     public string DesktopInfo
     {
@@ -306,7 +299,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
     public AsyncRelayCommand ReconnectCommand { get; }
     public AsyncRelayCommand CtrlAltDelCommand { get; }
     public AsyncRelayCommand LockWorkstationCommand { get; }
-    public AsyncRelayCommand ToggleDeviceLockCommand { get; }
     public AsyncRelayCommand RequestControlCommand { get; }
     public RelayCommand ScreenshotCommand { get; }
     public AsyncRelayCommand RequestKeyFrameCommand { get; }
@@ -386,11 +378,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
             if (hello.Quality is not null)
             {
                 ApplyQualityFromServer(hello.Quality);
-            }
-
-            if (hello.Devices is not null)
-            {
-                DeviceLocked = hello.Devices.AnyDisabled;
             }
 
             Model.ConnectCount++;
@@ -582,7 +569,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         ReconnectCommand.RaiseCanExecuteChanged();
         CtrlAltDelCommand.RaiseCanExecuteChanged();
         LockWorkstationCommand.RaiseCanExecuteChanged();
-        ToggleDeviceLockCommand.RaiseCanExecuteChanged();
         RequestControlCommand.RaiseCanExecuteChanged();
         ScreenshotCommand.RaiseCanExecuteChanged();
         RequestKeyFrameCommand.RaiseCanExecuteChanged();
@@ -1054,54 +1040,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         }
     }
 
-    private async Task ToggleDeviceLockAsync()
-    {
-        if (_session is null)
-        {
-            return;
-        }
-
-        var disable = !DeviceLocked;
-        if (disable)
-        {
-            var restore = _store.Settings.DeviceAutoRestoreSeconds;
-            var message =
-                "Отключить аппаратные мышь и клавиатуру на удалённом компьютере?\n\n" +
-                "Управление будет возможно только из этого сеанса. Устройства будут включены " +
-                (restore > 0 ? $"автоматически через {restore} с" : "при завершении сеанса") + ".\n\n" +
-                "Продолжить?";
-            if (MessageBox.Show(message, "Аппаратная блокировка устройств", MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning) != MessageBoxResult.Yes)
-            {
-                return;
-            }
-        }
-
-        try
-        {
-            var command = new DeviceCommandDto
-            {
-                Disable = disable,
-                Keyboards = true,
-                Mice = true,
-                AutoRestoreSeconds = _store.Settings.DeviceAutoRestoreSeconds,
-                Confirmed = true,
-            };
-
-            var result = await _session.CallAsync(RpcMethods.DeviceSetEnabled, command, CancellationToken.None)
-                .ConfigureAwait(true);
-            var ok = result?.TryGetProperty("ok", out var okProperty) == true && okProperty.GetBoolean();
-            DeviceLocked = disable && ok;
-            AddLog(disable
-                ? ok ? "Мышь и клавиатура отключены." : "Не удалось отключить устройства."
-                : "Мышь и клавиатура включены.");
-        }
-        catch (Exception ex)
-        {
-            AddLog("Устройства: " + ex.Message);
-        }
-    }
-
     private async Task RequestControlAsync()
     {
         if (_session is null)
@@ -1172,10 +1110,10 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
                     var deviceState = payload?.Deserialize<DeviceStateDto>(RcJson.Options);
                     if (deviceState is not null)
                     {
-                        DeviceLocked = deviceState.AnyDisabled;
-                        AddLog(deviceState.AnyDisabled
-                            ? "Устройства ввода на сервере отключены."
-                            : "Устройства ввода на сервере включены.");
+                        AddLog(deviceState.DisabledDevices.Count == 0
+                            ? "Устройства ввода на сервере в порядке."
+                            : $"На сервере отключено устройств ввода: {deviceState.DisabledDevices.Count} " +
+                              "(отключались не этим приложением).");
                     }
 
                     break;
@@ -1276,7 +1214,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
             if (stats is not null)
             {
                 AddLog($"Сервер: агент «{stats.AgentState}», сеансов {stats.Sessions.Count}, " +
-                       $"устройства {(stats.DevicesLocked ? "отключены" : "включены")}, " +
                        $"работает {stats.UptimeSeconds / 60} мин.");
             }
         }

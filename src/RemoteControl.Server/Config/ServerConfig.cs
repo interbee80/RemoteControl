@@ -31,9 +31,6 @@ public sealed class ServerConfig
 
     public int AgentRestartDelayMs { get; set; } = 3000;
 
-    /// <summary>Разрешить управление аппаратными устройствами.</summary>
-    public bool AllowDeviceControl { get; set; } = true;
-
     /// <summary>Разрешить перезагрузку/выключение/завершение сеанса.</summary>
     public bool AllowPowerOperations { get; set; } = true;
 
@@ -42,12 +39,6 @@ public sealed class ServerConfig
 
     /// <summary>Разрешить приём пакетов обновления от клиента (право Update).</summary>
     public bool AllowUpdates { get; set; } = true;
-
-    /// <summary>Значение авто-восстановления устройств по умолчанию, с (0 — при завершении сеанса).</summary>
-    public int DeviceAutoRestoreSeconds { get; set; } = 0;
-
-    /// <summary>Обязательное подтверждение риска при отключении устройств.</summary>
-    public bool RequireDeviceLockConfirmation { get; set; } = true;
 
     public bool EnableClipboard { get; set; } = true;
 
@@ -81,7 +72,6 @@ public sealed class ServerConfig
 
         MaxSessions = Math.Clamp(MaxSessions, 1, 64);
         AgentRestartDelayMs = Math.Clamp(AgentRestartDelayMs, 500, 60_000);
-        DeviceAutoRestoreSeconds = Math.Clamp(DeviceAutoRestoreSeconds, 0, 86_400);
         MaxLogMegabytes = Math.Clamp(MaxLogMegabytes, 1, 256);
         DiscoveryPort = DiscoveryPort is > 0 and < 65536
             ? DiscoveryPort

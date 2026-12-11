@@ -25,7 +25,6 @@ public sealed class ServerStatsDto
     public string? AgentState { get; set; }
     public int AgentSessionId { get; set; } = -1;
     public bool AgentConnected { get; set; }
-    public bool DevicesLocked { get; set; }
     public double ServerFps { get; set; }
     public string? Screen { get; set; }
     public long UptimeSeconds { get; set; }

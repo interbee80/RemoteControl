@@ -84,9 +84,8 @@
 | `control.release` | Control | отказаться от управления |
 | `control.grant` | ManagePeers | передать управление другому сеансу |
 | `control.state` | — | кто управляет |
-| `device.enumerate` | Devices | список клавиатур и мышей |
-| `device.setEnabled` | Devices | отключить/включить устройства (`DeviceCommandDto`) |
-| `device.state` | — | состояние замка |
+| `device.enumerate` | View | список клавиатур и мышей (только сведения) |
+| `device.state` | — | состояние устройств ввода |
 | `audio.devices` | AudioListen | список звуковых устройств |
 | `audio.setOptions` / `audio.getOptions` | AudioTalk / AudioListen | режим звука |
 | `clipboard.getText` / `clipboard.setText` | Clipboard | буфер обмена сервера |

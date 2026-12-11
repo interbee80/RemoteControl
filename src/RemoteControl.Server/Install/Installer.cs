@@ -305,18 +305,6 @@ public static class Installer
             return 5;
         }
 
-        // Перед удалением вернуть устройства, если замок остался.
-        try
-        {
-            var guard = new Core.Devices.HardwareLockGuard();
-            guard.RecoverOnStartup();
-            guard.Dispose();
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Предупреждение: не удалось проверить состояние устройств: {ex.Message}");
-        }
-
         var (success, message) = ServiceInstaller.UninstallViaChildProcess();
         Console.WriteLine(message);
 

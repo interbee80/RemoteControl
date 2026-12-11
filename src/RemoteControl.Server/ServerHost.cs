@@ -17,13 +17,12 @@ namespace RemoteControl.Server;
 
 /// <summary>
 /// Ядро сервера: TLS-приём подключений, аутентификация, сеансы администраторов,
-/// проксирование видео/звука/ввода агенту, аппаратная блокировка и RPC-диспетчер.
+/// проксирование видео/звука/ввода агенту и RPC-диспетчер.
 /// </summary>
 public sealed class ServerHost : IAsyncDisposable
 {
     private readonly ServerState _state;
     private readonly AgentSupervisor _agent;
-    private readonly HardwareLockGuard _devices;
     private readonly RcServerListener _listener;
     private readonly Dictionary<string, ClientSession> _sessions = new();
     private readonly Dictionary<int, ClientSession> _byWireId = new();
@@ -44,12 +43,6 @@ public sealed class ServerHost : IAsyncDisposable
                       Path.Combine(AppContext.BaseDirectory, "RemoteControl.Server.exe");
 
         _agent = new AgentSupervisor(exePath, state.Config.PreferSystemAgent, state.Config.AgentRestartDelayMs);
-        _devices = new HardwareLockGuard();
-        _devices.StateChanged += (deviceState, reason) =>
-        {
-            Log.Info($"Состояние устройств: {reason}", nameof(ServerHost));
-            _ = BroadcastEventAsync(RpcEvents.DeviceStateChanged, deviceState);
-        };
 
         IPAddress address;
         if (!IPAddress.TryParse(state.Config.ListenAddress, out address!))
@@ -91,10 +84,9 @@ public sealed class ServerHost : IAsyncDisposable
         }
     }
 
-    /// <summary>Запуск сервера: агент, аппаратное состояние, сетевой приём.</summary>
+    /// <summary>Запуск сервера: агент и сетевой приём.</summary>
     public void Start()
     {
-        _devices.RecoverOnStartup();
         _agent.Start();
 
         if (_state.Config.Enabled)
@@ -204,10 +196,6 @@ public sealed class ServerHost : IAsyncDisposable
         {
             await session.DisposeAsync().ConfigureAwait(false);
         }
-
-        // Критично: вернуть мышь и клавиатуру при остановке службы.
-        _devices.Release("остановка службы");
-        _devices.Dispose();
 
         await _agent.DisposeAsync().ConfigureAwait(false);
         _cts.Cancel();
@@ -451,12 +439,6 @@ public sealed class ServerHost : IAsyncDisposable
         }
 
         await session.DisposeAsync().ConfigureAwait(false);
-
-        // Последний ушедший администратор обязан вернуть мышь и клавиатуру.
-        if (remaining == 0)
-        {
-            _devices.Release("сеансы завершены");
-        }
 
         if (wasController)
         {
@@ -781,16 +763,13 @@ public sealed class ServerHost : IAsyncDisposable
 
             case RpcMethods.DeviceEnumerate:
             {
-                Require(session, Permissions.Devices, "управление устройствами");
+                Require(session, Permissions.View, "просмотр устройств");
                 var devices = new DeviceController().Enumerate();
-                return new { devices, state = _devices.GetState() };
+                return new { devices, state = SafeDeviceState() };
             }
 
             case RpcMethods.DeviceGetState:
-                return _devices.GetState();
-
-            case RpcMethods.DeviceSetEnabled:
-                return await SetDevicesAsync(session, payload).ConfigureAwait(false);
+                return SafeDeviceState();
 
             case RpcMethods.AudioGetDevices:
                 Require(session, Permissions.AudioListen, "звук");
@@ -856,52 +835,6 @@ public sealed class ServerHost : IAsyncDisposable
         }
 
         return new { ok, error = ok ? null : error };
-    }
-
-    private async Task<object> SetDevicesAsync(ClientSession session, JsonElement? payload)
-    {
-        Require(session, Permissions.Devices, "управление устройствами");
-
-        if (!_state.Config.AllowDeviceControl)
-        {
-            throw new RpcException(RpcMethods.DeviceSetEnabled, "управление устройствами запрещено настройками сервера");
-        }
-
-        var command = JsonPayload.As<DeviceCommandDto>(payload)
-                      ?? throw new RpcException(RpcMethods.DeviceSetEnabled, "нет параметров команды");
-
-        if (!command.Disable)
-        {
-            var (success, errors, state) = _devices.Release($"запрос «{session.ClientName}»");
-            return new { ok = success, errors, state };
-        }
-
-        if (_state.Config.RequireDeviceLockConfirmation && !command.Confirmed)
-        {
-            throw new RpcException(RpcMethods.DeviceSetEnabled,
-                "требуется явное подтверждение риска отключения мыши и клавиатуры");
-        }
-
-        var autoRestore = command.AutoRestoreSeconds > 0
-            ? command.AutoRestoreSeconds
-            : _state.Config.DeviceAutoRestoreSeconds;
-
-        var (lockSuccess, lockErrors, lockState) = _devices.Lock(command.Keyboards, command.Mice, command.DeviceIds,
-            autoRestore, session.ClientId);
-
-        Log.Warn($"Сеанс «{session.ClientName}» отключил устройства " +
-                 $"({(command.Keyboards ? "клавиатуры" : string.Empty)}{(command.Mice ? " мыши" : string.Empty)}, " +
-                 $"авто-восстановление: {(autoRestore > 0 ? autoRestore + " с" : "при завершении сеанса")}).",
-            nameof(ServerHost));
-
-        await BroadcastEventAsync(RpcEvents.Notification, new NotificationDto
-        {
-            Level = "warning",
-            Text = $"Оператор «{session.ClientName}» отключил устройства ввода. " +
-                   (autoRestore > 0 ? $"Авто-восстановление через {autoRestore} с." : "Восстановление при завершении сеанса."),
-        }).ConfigureAwait(false);
-
-        return new { ok = lockSuccess, errors = lockErrors, state = lockState };
     }
 
     private Task<object> RequestControlAsync(ClientSession session)
@@ -996,7 +929,6 @@ public sealed class ServerHost : IAsyncDisposable
             AgentState = _agent.Link.IsConnected
                 ? $"{(_agent.Link.AgentIsSystem ? "SYSTEM" : _agent.Link.AgentUserName)} @ «{_agent.Link.AgentDesktopName}»"
                 : "не подключён",
-            DevicesLocked = _devices.State.Active,
             UptimeSeconds = (long)(DateTime.UtcNow - _startedUtc).TotalSeconds,
             ControllerSessionId = _controllerSessionId,
             DiscoveryPort = _discovery is { IsRunning: true } ? _discovery.Port : 0,
@@ -1013,11 +945,15 @@ public sealed class ServerHost : IAsyncDisposable
         return stats;
     }
 
+    /// <summary>
+    /// Сведения об устройствах ввода (только чтение). Отключать их приложение не умеет:
+    /// аппаратная блокировка мыши и клавиатуры убрана из проекта как слишком опасная.
+    /// </summary>
     private DeviceStateDto SafeDeviceState()
     {
         try
         {
-            return _devices.GetState();
+            return new DeviceController().GetState();
         }
         catch (Exception ex)
         {

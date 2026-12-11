@@ -28,7 +28,8 @@ public enum Permissions
     Clipboard = 1 << 2,
     AudioListen = 1 << 3,
     AudioTalk = 1 << 4,
-    Devices = 1 << 5,
+
+    /// <summary>Бит 5 оставлен свободным: раньше означал управление устройствами.</summary>
     Power = 1 << 6,
     SendSas = 1 << 7,
     ManagePeers = 1 << 8,
@@ -38,7 +39,7 @@ public enum Permissions
 
     Observer = View | Clipboard,
     Operator = View | Control | Clipboard | AudioListen | AudioTalk | SendSas,
-    Full = View | Control | Clipboard | AudioListen | AudioTalk | Devices | Power | SendSas | ManagePeers | Update,
+    Full = View | Control | Clipboard | AudioListen | AudioTalk | Power | SendSas | ManagePeers | Update,
 }
 
 /// <summary>Запрос клиента на подключение.</summary>

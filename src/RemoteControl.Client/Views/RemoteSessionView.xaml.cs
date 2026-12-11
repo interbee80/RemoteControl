@@ -163,14 +163,6 @@ public partial class RemoteSessionView : UserControl
 
     // ---------------------------------------------------------------- кнопки панели
 
-    private void OnDeviceLockClick(object sender, RoutedEventArgs e)
-    {
-        if (_viewModel is not null)
-        {
-            _viewModel.ToggleDeviceLockCommand.Execute(null);
-        }
-    }
-
     private void OnToggleFit(object sender, RoutedEventArgs e)
     {
         Surface.StretchToFit = !Surface.StretchToFit;

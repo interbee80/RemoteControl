@@ -44,7 +44,7 @@ public static class UpdatePackage
     /// <summary>Файлы данных и настроек, которые в пакет не кладём никогда.</summary>
     private static readonly string[] ExcludedNames =
     [
-        "server.json", "auth.json", "sessions.json", "device-lock.json",
+        "server.json", "auth.json", "sessions.json",
         "ANTIVIRUS-EXCLUSIONS.txt", "update.json",
     ];
 

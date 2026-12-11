@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Text;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol;
@@ -7,13 +6,14 @@ using RemoteControl.Core.Win32;
 namespace RemoteControl.Core.Devices;
 
 /// <summary>
-/// Включение и отключение аппаратных клавиатур и мышей через Configuration Manager.
-/// Аналог «Отключить устройство» в Диспетчере устройств, но по команде оператора.
-/// Требует прав SYSTEM/администратора.
+/// Перечисление аппаратных клавиатур и мышей через Configuration Manager — только чтение.
+/// Возможности отключать устройства ввода в проекте нет намеренно: аппаратная блокировка
+/// мыши и клавиатуры на удалённой машине опасна (при потере канала машина остаётся без
+/// управления), поэтому её убрали полностью. Здесь остались сведения для диагностики.
 /// </summary>
 public sealed class DeviceController
 {
-    /// <summary>Код проблемы «устройство отключено».</summary>
+    /// <summary>Код проблемы «устройство отключено» (используется при чтении состояния).</summary>
     public const int CmProbDisabled = 22;
 
     private readonly object _gate = new();
@@ -63,109 +63,43 @@ public sealed class DeviceController
         return result;
     }
 
-    /// <summary>Включить или отключить устройства.</summary>
-    public (bool Success, List<string> Errors, List<string> Affected) SetEnabled(bool enable, bool keyboards,
-        bool mice, IEnumerable<string>? instanceIds = null)
-    {
-        var errors = new List<string>();
-        var affected = new List<string>();
-        var targets = new HashSet<string>(instanceIds ?? [], StringComparer.OrdinalIgnoreCase);
-
-        lock (_gate)
-        {
-            if (CfgMgr32.CM_Locate_DevNode(out var root, null, CfgMgr32.CM_LOCATE_DEVNODE_NORMAL) !=
-                CfgMgr32.CR_SUCCESS)
-            {
-                errors.Add("Не удалось получить корневой узел дерева устройств.");
-                return (false, errors, affected);
-            }
-
-            var devices = new List<DeviceInfoDto>();
-            VisitDevices(root, devices.Add, 0);
-
-            foreach (var device in devices)
-            {
-                var kind = ClassifyDevice(device.ClassGuid);
-                if (kind is null)
-                {
-                    continue;
-                }
-
-                if (targets.Count > 0)
-                {
-                    if (!targets.Contains(device.InstanceId))
-                    {
-                        continue;
-                    }
-                }
-                else if ((kind == "keyboard" && !keyboards) || (kind == "mouse" && !mice))
-                {
-                    continue;
-                }
-
-                if (device.Disabled == !enable)
-                {
-                    continue; // уже в нужном состоянии
-                }
-
-                if (CfgMgr32.CM_Locate_DevNode(out var devInst, device.InstanceId,
-                        CfgMgr32.CM_LOCATE_DEVNODE_NORMAL) != CfgMgr32.CR_SUCCESS)
-                {
-                    errors.Add($"{device.Description}: устройство не найдено ({device.InstanceId}).");
-                    continue;
-                }
-
-                var code = enable
-                    ? CfgMgr32.CM_Enable_DevNode(devInst, 0)
-                    : CfgMgr32.CM_Disable_DevNode(devInst, 0);
-
-                if (code == CfgMgr32.CR_SUCCESS)
-                {
-                    affected.Add(device.InstanceId);
-                    Log.Info($"{(enable ? "Включено" : "Отключено")} устройство: {device.Description} " +
-                             $"[{device.InstanceId}]", nameof(DeviceController));
-                }
-                else
-                {
-                    var message =
-                        $"{device.Description}: {(enable ? "включение" : "отключение")} не удалось — {CfgMgr32.Describe(code)}";
-                    errors.Add(message);
-                    Log.Warn(message, nameof(DeviceController));
-                }
-            }
-        }
-
-        return (errors.Count == 0, errors, affected);
-    }
-
-    /// <summary>Включить все ранее отключённые этим приложением устройства.</summary>
-    public (bool Success, List<string> Errors) Restore(IEnumerable<string> instanceIds)
-    {
-        var ids = instanceIds.ToList();
-        if (ids.Count == 0)
-        {
-            return (true, []);
-        }
-
-        var (success, errors, _) = SetEnabled(true, true, true, ids);
-        return (success, errors);
-    }
-
-    public DeviceStateDto GetState(IEnumerable<string>? lockedIds = null)
+    /// <summary>Состояние устройств ввода: списки и признаки отключения (только чтение).</summary>
+    public DeviceStateDto GetState()
     {
         var devices = Enumerate();
-        var locked = new HashSet<string>(lockedIds ?? [], StringComparer.OrdinalIgnoreCase);
-        var state = new DeviceStateDto
+        return new DeviceStateDto
         {
             Keyboards = devices.Where(d => d.Kind == "keyboard").ToList(),
             Mice = devices.Where(d => d.Kind == "mouse").ToList(),
             DisabledDevices = devices.Where(d => d.Disabled).ToList(),
         };
+    }
 
-        state.KeyboardDisabled = state.Keyboards.Any(d => d.Disabled && (locked.Count == 0 || locked.Contains(d.InstanceId)));
-        state.MouseDisabled = state.Mice.Any(d => d.Disabled && (locked.Count == 0 || locked.Contains(d.InstanceId)));
-        state.AnyDisabled = locked.Count > 0 || devices.Any(d => d.Disabled);
-        return state;
+    /// <summary>Краткая сводка для журнала и интерфейса.</summary>
+    public static string DescribeDevices(IEnumerable<DeviceInfoDto> devices)
+        => Describe(devices);
+
+    private static string Describe(IEnumerable<DeviceInfoDto> devices)
+    {
+        var list = devices.ToList();
+        if (list.Count == 0)
+        {
+            return "устройства не найдены";
+        }
+
+        var builder = new StringBuilder();
+        foreach (var device in list)
+        {
+            builder.Append(device.Kind).Append(": ").Append(device.Description);
+            if (device.Disabled)
+            {
+                builder.Append(" (отключено)");
+            }
+
+            builder.AppendLine();
+        }
+
+        return builder.ToString().TrimEnd();
     }
 
     private static string? ClassifyDevice(string? classGuid)
@@ -289,32 +223,8 @@ public sealed class DeviceController
         return text.TrimEnd('\0');
     }
 
-    /// <summary>Краткая сводка для журнала и интерфейса.</summary>
-    public static string DescribeDevices(IEnumerable<DeviceInfoDto> devices)
-    {
-        var list = devices.ToList();
-        if (list.Count == 0)
-        {
-            return "устройства не найдены";
-        }
-
-        var builder = new StringBuilder();
-        foreach (var device in list)
-        {
-            builder.Append(device.Kind).Append(": ").Append(device.Description);
-            if (device.Disabled)
-            {
-                builder.Append(" (отключено)");
-            }
-
-            builder.AppendLine();
-        }
-
-        return builder.ToString().TrimEnd();
-    }
-
-    /// <summary>Проверка возможности управлять устройствами (права).</summary>
-    public bool CanManageDevices()
+    /// <summary>Проверка доступа к дереву устройств (для диагностики).</summary>
+    public bool CanEnumerateDevices()
     {
         try
         {

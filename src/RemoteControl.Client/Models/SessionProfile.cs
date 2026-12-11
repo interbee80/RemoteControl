@@ -76,8 +76,6 @@ public sealed class ClientSettings
     public string? LastProfileId { get; set; }
     public double WindowWidth { get; set; } = 1280;
     public double WindowHeight { get; set; } = 800;
-    public bool ConfirmDeviceLock { get; set; } = true;
-    public int DeviceAutoRestoreSeconds { get; set; }
     public bool CaptureSystemKeys { get; set; } = true;
 
     /// <summary>Порт UDP-поиска серверов в локальной сети (по умолчанию 54320).</summary>

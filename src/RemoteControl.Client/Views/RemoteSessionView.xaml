@@ -25,11 +25,6 @@
                             ToolTip="Отправить защищённую комбинацию (требует запуска агента от SYSTEM)" />
                     <Button Content="Блокировать ПК" Style="{StaticResource ToolButton}"
                             Command="{Binding LockWorkstationCommand}" />
-                    <ToggleButton x:Name="DeviceLockToggle" Content="Отключить мышь/клавиатуру"
-                                  Padding="8,4" Margin="0,0,4,0" FontSize="12"
-                                  Click="OnDeviceLockClick"
-                                  IsChecked="{Binding DeviceLocked, Mode=OneWay}"
-                                  ToolTip="Аппаратное отключение устройств ввода на удалённом ПК" />
                     <Border Width="1" Background="{StaticResource EdgeBrush}" Margin="4,2,8,2" />
 
                     <TextBlock Text="Качество:" Margin="0,0,6,0" FontSize="12" />

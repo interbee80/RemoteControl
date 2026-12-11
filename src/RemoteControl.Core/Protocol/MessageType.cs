@@ -74,9 +74,8 @@ public static class RpcMethods
     public const string ControlGrantTo = "control.grant";
     public const string ControlGetState = "control.state";
 
-    // --- аппаратная блокировка мыши/клавиатуры ---
+    // --- устройства ввода (только сведения: отключать их приложение не умеет) ---
     public const string DeviceEnumerate = "device.enumerate";
-    public const string DeviceSetEnabled = "device.setEnabled";
     public const string DeviceGetState = "device.state";
 
     // --- звук ---
