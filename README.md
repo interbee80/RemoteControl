@@ -44,11 +44,13 @@ RemoteControl/
 # 1. Сборка (офлайн, без NuGet)
 .\build\build.ps1 -Configuration Release -Publish
 
-# 2. Установка сервера (нужны права администратора)
-.\out\Server\install-server.ps1 -Port 7443 -OperatorName "Администратор"
+# 2. Установка сервера — один exe, который всё делает сам:
+#    запустите out\Server\RemoteControl.Server.exe (двойной щелчок) и выберите «1»,
+#    либо из любой консоли — права администратора exe запросит сам через UAC:
+.\out\Server\RemoteControl.Server.exe --install --key-for "Администратор"
 
-# 3. Файл-ключ для входа
-.\out\Server\make-key.ps1 -Name "Администратор" -Permissions Full -Host 192.168.1.10
+# 3. Файл-ключ для другого оператора
+.\out\Server\make-key.ps1 -Name "Иванов" -Permissions Operator -ServerHost 192.168.1.10
 
 # 4. Клиент
 .\out\Client\RemoteControl.Client.exe
@@ -60,6 +62,14 @@ RemoteControl/
 ```powershell
 .\out\Server\RemoteControl.Server.exe --selftest
 ```
+
+> Установщик, служба и административная утилита — это один и тот же файл
+> `RemoteControl.Server.exe`: без аргументов он показывает интерактивное меню,
+> `--install` ставит службу, `--status` показывает состояние и найденные антивирусы,
+> `--create-key` выпускает ключи, `--exclusions` настраивает исключения антивируса.
+> Exe объявлен как `asInvoker` и сам запрашивает повышение прав (UAC) только там, где оно
+> нужно; для систем развёртывания есть ключ `--no-elevate`. Скрипты в `build/` остаются
+> для автоматизации и работают поверх того же exe.
 
 ## Поиск серверов в локальной сети
 

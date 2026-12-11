@@ -10,8 +10,8 @@ public sealed class DetectedAntivirus
 {
     public string DisplayName { get; set; } = string.Empty;
 
-    /// <summary>Сырое значение productState из Windows Security Center.</summary>
-    public int ProductState { get; set; }
+    /// <summary>Сырое значение productState из Windows Security Center (битовая маска).</summary>
+    public long ProductState { get; set; }
 
     public string? ProductExe { get; set; }
 
@@ -122,7 +122,7 @@ public static class AntivirusSupport
                     result.Add(new DetectedAntivirus
                     {
                         DisplayName = item.Name.Trim(),
-                        ProductState = int.TryParse(item.State, out var state) ? state : 0,
+                        ProductState = item.State ?? 0,
                         ProductExe = string.IsNullOrWhiteSpace(item.Exe) ? null : item.Exe,
                         Source = "Windows Security Center",
                     });
@@ -474,7 +474,7 @@ public static class AntivirusSupport
     private sealed class AntivirusEntry
     {
         public string? Name { get; set; }
-        public string? State { get; set; }
+        public long? State { get; set; }
         public string? Exe { get; set; }
     }
 

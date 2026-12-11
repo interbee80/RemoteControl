@@ -2,11 +2,15 @@
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="RemoteControl.Server" />
 
-  <!-- Служба и агент должны запускаться с полными правами (SYSTEM). -->
+  <!-- Установщик и служба в одном exe.
+       asInvoker выбран намеренно: exe должен запускаться и без прав администратора,
+       чтобы показать меню и самому запросить повышение (UAC) только для операций,
+       которым действительно нужен администратор. Службу и агента запускает диспетчер
+       служб от имени SYSTEM — там манифест не применяется. -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

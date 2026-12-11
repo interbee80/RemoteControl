@@ -276,6 +276,127 @@ internal static class ServiceInstaller
                        $"(текущее состояние: {DescribeState(lastState)}).");
     }
 
+    /// <summary>
+    /// Признак блокировки средством защиты: процесс принудительно завершён
+    /// (0x40000015 — STATUS_FATAL_APP_EXIT).
+    /// </summary>
+    public const int StatusFatalAppExit = unchecked((int)0x40000015);
+
+    public const string AntivirusBlockedMessage =
+        "Процесс, работавший со службой, был принудительно завершён (код 0x40000015). " +
+        "Это характерный признак блокировки средством защиты (Kaspersky и подобные): " +
+        "создание и запуск службы от SYSTEM они расценивают как опасное действие. " +
+        "Добавьте RemoteControl.Server.exe в «доверенные приложения» с отключением контроля " +
+        "активности — инструкция в ANTIVIRUS-EXCLUSIONS.txt в каталоге данных.";
+
+    /// <summary>
+    /// Запуск службы через отдельный процесс.
+    ///
+    /// Зачем: средство защиты завершает именно тот процесс, который вызывает StartService.
+    /// Если делать это в дочернем процессе, установщик выживет, получит код завершения
+    /// и сможет внятно объяснить причину вместо молчаливого обрыва.
+    /// </summary>
+    public static (bool Success, string Message) StartViaChildProcess(int timeoutSeconds = 45)
+    {
+        var (fileName, arguments) = RemoteControl.Server.Install.Elevation.BuildCommandLine(["--internal-start"]);
+
+        try
+        {
+            var startInfo = new System.Diagnostics.ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false, // вывод дочернего процесса идёт прямо в нашу консоль
+                WorkingDirectory = AppContext.BaseDirectory,
+            };
+
+            using var child = System.Diagnostics.Process.Start(startInfo);
+            if (child is null)
+            {
+                return StartAndWait();
+            }
+
+            if (!child.WaitForExit(timeoutSeconds * 1000))
+            {
+                try
+                {
+                    child.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // ignore
+                }
+
+                return (false, $"Процесс запуска службы не завершился за {timeoutSeconds} с.");
+            }
+
+            return child.ExitCode switch
+            {
+                0 => (true, "Служба запущена и работает."),
+                8 => (false, "Служба зарегистрирована, но не запустилась — причина указана выше."),
+                StatusFatalAppExit => (false, AntivirusBlockedMessage),
+                _ => unchecked((uint)child.ExitCode) >= 0x80000000u
+                    ? (false, $"{AntivirusBlockedMessage} (код 0x{unchecked((uint)child.ExitCode):X8})")
+                    : (false, $"Процесс запуска службы завершился с кодом {child.ExitCode}."),
+            };
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Запуск службы дочерним процессом не удался ({ex.Message}), выполняю в текущем.",
+                nameof(ServiceInstaller));
+            return StartAndWait();
+        }
+    }
+
+    /// <summary>
+    /// Остановка и удаление службы через отдельный процесс — по той же причине,
+    /// что и <see cref="StartViaChildProcess"/>.
+    /// </summary>
+    public static (bool Success, string Message) UninstallViaChildProcess(int timeoutSeconds = 60)
+    {
+        var (fileName, arguments) = RemoteControl.Server.Install.Elevation.BuildCommandLine(["--internal-remove-service"]);
+
+        try
+        {
+            var startInfo = new System.Diagnostics.ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = AppContext.BaseDirectory,
+            };
+
+            using var child = System.Diagnostics.Process.Start(startInfo);
+            if (child is null)
+            {
+                return Uninstall();
+            }
+
+            if (!child.WaitForExit(timeoutSeconds * 1000))
+            {
+                try
+                {
+                    child.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // ignore
+                }
+
+                return (false, $"Процесс удаления службы не завершился за {timeoutSeconds} с.");
+            }
+
+            return child.ExitCode switch
+            {
+                0 => (true, "Служба остановлена и удалена."),
+                StatusFatalAppExit => (false, AntivirusBlockedMessage),
+                _ => (false, $"Процесс удаления службы завершился с кодом {child.ExitCode}."),
+            };
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Удаление службы дочерним процессом не удалось ({ex.Message}), выполняю в текущем.",
+                nameof(ServiceInstaller));
+            return Uninstall();
+        }
+    }
+
     public static (bool Success, string Message) StopService(string serviceName = DefaultServiceName)
     {
         var scm = Scm.OpenSCManager(null, null, Scm.SC_MANAGER_CONNECT);

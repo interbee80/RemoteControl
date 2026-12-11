@@ -136,7 +136,9 @@ public static class Installer
 
         // 7. Запуск службы с проверкой, что она действительно работает.
         Console.WriteLine("Запуск службы…");
-        var (started, startMessage) = ServiceInstaller.StartAndWait();
+        // Через отдельный процесс: если средство защиты завершит процесс, запускающий службу,
+        // установщик выживет и объяснит причину (иначе установка обрывается молча).
+        var (started, startMessage) = ServiceInstaller.StartViaChildProcess();
         Console.WriteLine(startMessage);
 
         Console.WriteLine();
@@ -299,7 +301,7 @@ public static class Installer
             Console.WriteLine($"Предупреждение: не удалось проверить состояние устройств: {ex.Message}");
         }
 
-        var (success, message) = ServiceInstaller.Uninstall();
+        var (success, message) = ServiceInstaller.UninstallViaChildProcess();
         Console.WriteLine(message);
 
         RemoveFirewallRule();

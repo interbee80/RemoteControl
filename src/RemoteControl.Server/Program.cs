@@ -43,8 +43,40 @@ internal static class Program
             return 0;
         }
 
+        // Самоповышение прав: процесс объявлен как asInvoker и для операций, требующих
+        // администратора, перезапускает себя через UAC. Флаг --elevated-attempt защищает
+        // от бесконечного цикла, если повышение не сработало.
+        if (Elevation.ModeNeedsElevation(options.Mode))
+        {
+            var elevationResult = Elevation.EnsureElevated(args, options.NoElevate, options.ElevatedAttempt,
+                menuFallbackAllowed: options.Mode == "menu");
+            if (elevationResult is not null)
+            {
+                return elevationResult.Value;
+            }
+        }
+
         switch (options.Mode)
         {
+            case "menu":
+                return SetupMenu.Run(args, Elevation.IsElevated);
+
+            // Внутренние режимы: выполняются в отдельном процессе, чтобы блокировка
+            // средства защиты не убивала сам установщик (см. ServiceInstaller).
+            case "internal-start":
+            {
+                var (started, startMessage) = ServiceInstaller.StartAndWait();
+                Console.WriteLine(startMessage);
+                return started ? 0 : 8;
+            }
+
+            case "internal-remove-service":
+            {
+                var (removed, removeMessage) = ServiceInstaller.Uninstall();
+                Console.WriteLine(removeMessage);
+                return removed ? 0 : 9;
+            }
+
             case "install":
             {
                 var installOptions = new InstallOptions
@@ -112,13 +144,13 @@ internal static class Program
                 return RunConsole(options);
 
             default:
-                return RunService(options);
+                return RunService(options, args);
         }
     }
 
     // ---------------------------------------------------------------- служба
 
-    private static int RunService(CommandLine options)
+    private static int RunService(CommandLine options, string[] originalArgs)
     {
         var ranAsService = RcWindowsService.TryRunAsService(
             ServiceInstaller.DefaultServiceName,
@@ -128,6 +160,20 @@ internal static class Program
         if (ranAsService)
         {
             return 0;
+        }
+
+        // Запуск вручную: двойной щелчок по exe или запуск из консоли без аргументов.
+        // Показываем меню самоустановки, предварительно запросив права администратора.
+        if (Environment.UserInteractive)
+        {
+            var elevationResult = Elevation.EnsureElevated(originalArgs, options.NoElevate,
+                options.ElevatedAttempt, menuFallbackAllowed: true);
+            if (elevationResult is not null)
+            {
+                return elevationResult.Value;
+            }
+
+            return SetupMenu.Run(originalArgs, Elevation.IsElevated);
         }
 
         Console.Error.WriteLine("Этот процесс не запущен как служба Windows.");
@@ -401,6 +447,8 @@ internal sealed class CommandLine
     public int DiscoveryPort { get; private set; }
     public bool DisableDiscovery { get; private set; }
     public bool AddExclusions { get; private set; }
+    public bool NoElevate { get; private set; }
+    public bool ElevatedAttempt { get; private set; }
     public string? PipeName { get; private set; }
     public int SessionId { get; private set; } = -1;
     public int ParentProcessId { get; private set; }
@@ -504,6 +552,22 @@ internal sealed class CommandLine
                 case "--remove-exclusions":
                     result.Mode = "remove-exclusions";
                     break;
+                case "--menu":
+                case "--setup":
+                    result.Mode = "menu";
+                    break;
+                case "--internal-start":
+                    result.Mode = "internal-start";
+                    break;
+                case "--internal-remove-service":
+                    result.Mode = "internal-remove-service";
+                    break;
+                case "--no-elevate":
+                    result.NoElevate = true;
+                    break;
+                case "--elevated-attempt":
+                    result.ElevatedAttempt = true;
+                    break;
                 case "--key-for":
                     result.KeyFor = Next(args, ref i);
                     break;
@@ -556,7 +620,14 @@ internal sealed class CommandLine
     public static void PrintHelp()
     {
         Console.WriteLine("""
-            RemoteControl Server — служба удалённого управления Windows (TLS 1.3, сертификаты).
+            RemoteControl Server — установщик, служба и административная утилита в одном exe.
+
+            Быстрый старт:
+              RemoteControl.Server.exe             меню установки (то же, что двойной щелчок)
+              RemoteControl.Server.exe --install   установить службу
+              RemoteControl.Server.exe --status    состояние службы и средства защиты
+            Exe объявлен как asInvoker и сам запрашивает повышение прав (UAC) только там,
+            где оно нужно. Служба работает от SYSTEM, агент — в интерактивном сеансе.
 
             Установка и обслуживание:
               --install [--port 7443] [--discovery-port 54320] [--hostname myhost]
@@ -570,10 +641,13 @@ internal sealed class CommandLine
                   --no-discovery отключает ответы на UDP-поиск.
                   --exclusions добавляет исключения Microsoft Defender (см. ниже).
               --uninstall [--purge]   Остановить и удалить службу (--purge — вместе с данными),
-                                      добавить исключения антивируса будут сняты.
+                                      добавленные исключения антивируса будут сняты.
               --start | --stop        Управление службой.
               --status                Состояние службы, порт, сертификат, сеансы,
                                       обнаруженные антивирусы и наличие исключений.
+              --menu                  Интерактивное меню установки.
+              --no-elevate            Не запрашивать повышение прав (для систем развёртывания,
+                                      которые сами запускают установку от имени SYSTEM).
 
             Антивирусы и EDR (важно при установке):
               --exclusions            Добавить исключения Microsoft Defender и записать инструкцию
