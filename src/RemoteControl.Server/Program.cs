@@ -592,8 +592,27 @@ internal static class Program
     private static void ConfigureAgentLogging(CommandLine options)
     {
         // Агент — отдельный процесс: свой журнал, чтобы не мешать журналу службы.
-        var directory = RcPaths.ServerLogDirectory;
-        Log.Configure(directory, $"agent-session{options.SessionId}", LogLevel.Info, echoToConsole: false);
+        // Уровень берём из настроек сервера: без этого диагностика ввода и захвата
+        // (всё на уровне Debug) в журнале агента просто не появляется.
+        var level = LogLevel.Info;
+        try
+        {
+            if (File.Exists(RcPaths.ServerConfigFile))
+            {
+                var config = Config.ServerConfig.Deserialize(
+                    File.ReadAllText(RcPaths.ServerConfigFile, System.Text.Encoding.UTF8));
+                if (config is not null)
+                {
+                    level = config.LogLevel;
+                }
+            }
+        }
+        catch
+        {
+            // журнал не критичен для работы агента
+        }
+
+        Log.Configure(RcPaths.ServerLogDirectory, $"agent-session{options.SessionId}", level, echoToConsole: false);
         Log.Info($"Агент: сеанс {options.SessionId}, канал «{options.PipeName}», " +
                  $"пользователь {SessionHelper.GetCurrentProcessUser()}", category: "AGENT");
     }

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Input;
 using RemoteControl.Core.Protocol;
 using RemoteControl.Core.Video;
@@ -20,6 +21,9 @@ public sealed class RemoteSurface : FrameworkElement
     private int _imageWidth;
     private int _imageHeight;
     private Rect _contentRect = Rect.Empty;
+
+    /// <summary>Время последнего сообщения о потерянном вводе (для троттлинга журнала).</summary>
+    private long _lastMappingReportMs;
     private bool _mouseCaptured;
     private Point _lastPosition = new(-1, -1);
 
@@ -164,6 +168,9 @@ public sealed class RemoteSurface : FrameworkElement
     {
         if (_contentRect.IsEmpty || _contentRect.Width <= 0 || _contentRect.Height <= 0)
         {
+            // Диагностика: пока кадра нет, координаты не с чем сопоставить, и ввод
+            // молча пропадает — именно это выглядит как «мышь не работает».
+            ReportMappingProblem("кадр ещё не получен");
             return null;
         }
 
@@ -176,10 +183,24 @@ public sealed class RemoteSurface : FrameworkElement
         }
         else if (x < 0 || x > 1 || y < 0 || y > 1)
         {
+            ReportMappingProblem("точка вне изображения");
             return null;
         }
 
         return ((ushort)Math.Round(x * 65535), (ushort)Math.Round(y * 65535));
+    }
+
+    /// <summary>Сообщить о потере ввода — не чаще раза в секунду, чтобы не забивать журнал.</summary>
+    private void ReportMappingProblem(string reason)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastMappingReportMs < 1000)
+        {
+            return;
+        }
+
+        _lastMappingReportMs = now;
+        Log.Debug($"Ввод не отправлен: {reason}.", nameof(RemoteSurface));
     }
 
     // ---------------------------------------------------------------- мышь

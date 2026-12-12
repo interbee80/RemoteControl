@@ -32,7 +32,22 @@ public sealed class InputInjector
         DesktopAccess.Scope? scope = null;
         try
         {
-            scope = DesktopAccess.Scope.EnterInputDesktop();
+            // Поток переключаем на входной рабочий стол ТОЛЬКО если он действительно другой
+            // (например, активен экран входа или UAC). Переключение на тот же самый рабочий
+            // стол ломает SendInput: он начинает отвечать «отказано в доступе» (код 5),
+            // потому что поток теряет привязку к очереди ввода. Раньше ввод не внедрялся
+            // вообще ни в одном обычном сеансе — именно из-за этого.
+            var input = DesktopAccess.QueryInputDesktop();
+            var threadDesktop = DesktopAccess.GetThreadDesktopName();
+            var needsSwitch = input.Opened &&
+                              !string.Equals(input.Name, threadDesktop, StringComparison.OrdinalIgnoreCase);
+            if (needsSwitch)
+            {
+                scope = DesktopAccess.Scope.EnterInputDesktop();
+                Log.Debug($"Ввод на рабочий стол «{input.Name}» (текущий поток: «{threadDesktop}»).",
+                    nameof(InputInjector));
+            }
+
             lock (_gate)
             {
                 _buffer.Clear();
@@ -47,6 +62,18 @@ public sealed class InputInjector
                 }
 
                 var sent = User32.SendInput((uint)_buffer.Count, _buffer.ToArray(), Marshal.SizeOf<INPUT>());
+
+                // Если после переключения ввод всё равно не приняли — повторяем на исходном
+                // рабочем столе: лучше отправить без переключения, чем не отправить вовсе.
+                if (sent == 0 && scope is not null)
+                {
+                    Log.Debug("SendInput на переключённом рабочем столе отклонён — повторяю без переключения.",
+                        nameof(InputInjector));
+                    scope.Dispose();
+                    scope = null;
+                    sent = User32.SendInput((uint)_buffer.Count, _buffer.ToArray(), Marshal.SizeOf<INPUT>());
+                }
+
                 if (sent == 0)
                 {
                     LastError = $"SendInput не отправил ни одного события (код {Marshal.GetLastWin32Error()}). " +
@@ -65,6 +92,11 @@ public sealed class InputInjector
                 {
                     LastError = null;
                 }
+
+                // Диагностика: по этому журналу видно, дошёл ли ввод до машины и что именно
+                // было инжектировано (полезно, когда «мышь не реагирует»).
+                Log.Debug($"Внедрено событий: {sent} ({DescribeRecords(records)}), " +
+                          $"область {sourceRect.Width}x{sourceRect.Height}", nameof(InputInjector));
 
                 return true;
             }
@@ -85,6 +117,27 @@ public sealed class InputInjector
 
     /// <summary>Отправка Ctrl+Alt+Del и других SAS.</summary>
     public bool SendSecureAttention(out string error) => DesktopAccess.TrySendSecureAttention(out error);
+
+    /// <summary>Краткая сводка записей пакета — для журнала диагностики ввода.</summary>
+    private static string DescribeRecords(List<InputRecord> records)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var record in records)
+        {
+            var name = record.Kind switch
+            {
+                InputKind.MouseMove => "move",
+                InputKind.MouseButton => "button",
+                InputKind.MouseWheel or InputKind.MouseHWheel => "wheel",
+                InputKind.KeyDown or InputKind.KeyUp => "key",
+                _ => record.Kind.ToString(),
+            };
+
+            counts[name] = counts.TryGetValue(name, out var count) ? count + 1 : 1;
+        }
+
+        return string.Join(", ", counts.Select(pair => $"{pair.Key}:{pair.Value}"));
+    }
 
     private void Append(in InputRecord record, System.Drawing.Rectangle sourceRect)
     {

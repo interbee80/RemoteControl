@@ -143,15 +143,16 @@ public partial class RemoteSessionView : UserControl
         }
 
         _hook.SuppressLocal = true;
-        Log.Info("Перехват клавиш включён: системные комбинации уходят на сервер, " +
-                 "пока сеанс подключён и окно клиента активно. Выход — Ctrl+Alt+Shift+Q.",
+        Log.Info("Перехват клавиш включён: системные комбинации уходят на сервер, пока фокус " +
+                 "в области удалённого экрана. Выход — Ctrl+Alt+Shift+Q.",
             nameof(RemoteSessionView));
     }
 
     /// <summary>
-    /// Подавлять клавишу локально можно только когда оператор действительно работает
-    /// в удалённом сеансе: сеанс подключён и окно клиента активно. Всё остальное время
-    /// клавиатура обязана работать как обычно, иначе компьютер остаётся без ввода.
+    /// Подавлять клавишу локально можно только когда оператор действительно печатает
+    /// в удалённый сеанс: сеанс подключён и фокус ввода — в области удалённого экрана.
+    /// Если фокус ушёл на панель инструментов, список сеансов или поле поиска в том же
+    /// окне, клавиатура обязана работать локально.
     /// </summary>
     private bool ShouldSuppressKey(int virtualKey)
     {
@@ -161,14 +162,15 @@ public partial class RemoteSessionView : UserControl
             return false;
         }
 
-        if (_viewModel is not { IsConnected: true })
-        {
-            return false;
-        }
-
-        var window = Window.GetWindow(this);
-        return window is { IsActive: true };
+        return IsRemoteScreenFocused;
     }
+
+    /// <summary>
+    /// Оператор работает с удалённым экраном: сеанс подключён и фокус ввода находится
+    /// в самой области экрана, а не в элементах управления окна.
+    /// </summary>
+    private bool IsRemoteScreenFocused
+        => _viewModel is { IsConnected: true } && Surface.IsKeyboardFocusWithin;
 
     private void OnCaptureKeysChanged(object sender, RoutedEventArgs e)
     {
@@ -208,8 +210,10 @@ public partial class RemoteSessionView : UserControl
         }
 
         var viewModel = _viewModel;
-        if (viewModel is null || !viewModel.IsConnected)
+        if (viewModel is null || !IsRemoteScreenFocused)
         {
+            // Фокус не в области экрана — клавиша принадлежит локальному интерфейсу,
+            // на сервер её отправлять нельзя (иначе она сработает дважды).
             return;
         }
 

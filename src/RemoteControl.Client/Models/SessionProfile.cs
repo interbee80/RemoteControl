@@ -39,6 +39,13 @@ public sealed class SessionProfile
     public bool AutoReconnect { get; set; } = true;
     public bool DrawCursor { get; set; } = true;
 
+    /// <summary>
+    /// Разрешить подключение к серверу, работающему на этом же компьютере.
+    /// По умолчанию запрещено: управление машиной через неё же даёт эхо ввода и картинки.
+    /// Флаг предназначен для отладки и автотестов.
+    /// </summary>
+    public bool AllowSelfConnection { get; set; }
+
     public int ConnectCount { get; set; }
     public string? LastConnectedUtc { get; set; }
     public string? LastError { get; set; }

@@ -16,7 +16,7 @@ public partial class App : Application
 
         ApplyDataDirectory(e.Args);
         RcPaths.EnsureClientLayout();
-        Log.Configure(RcPaths.ClientLogDirectory, "client", LogLevel.Info, echoToConsole: false);
+        Log.Configure(RcPaths.ClientLogDirectory, "client", ParseLogLevel(e.Args), echoToConsole: false);
 
         DispatcherUnhandledException += OnUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
@@ -30,6 +30,31 @@ public partial class App : Application
         window.Show();
 
         Shell.Initialize();
+    }
+
+    /// <summary>
+    /// Уровень журнала из командной строки: <c>--log-level trace|debug|info|warning|error</c>.
+    /// Нужен, чтобы при разборе проблем с вводом или картинкой можно было включить
+    /// подробный журнал, не пересобирая клиент.
+    /// </summary>
+    private static LogLevel ParseLogLevel(string[] args)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (!string.Equals(args[i], "--log-level", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (Enum.TryParse<LogLevel>(args[i + 1], ignoreCase: true, out var level))
+            {
+                return level;
+            }
+
+            return LogLevel.Info;
+        }
+
+        return LogLevel.Info;
     }
 
     /// <summary>

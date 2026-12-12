@@ -51,6 +51,9 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
     private int _latencyMs;
     private bool _isController;
 
+    /// <summary>О том, что ввод не отправляется, сообщаем один раз, а не на каждое событие.</summary>
+    private bool _inputBlockedNotified;
+
     /// <summary>Права, выданные сервером при подключении.</summary>
     private Permissions _permissions;
 
@@ -350,6 +353,13 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
 
         try
         {
+            if (!Model.AllowSelfConnection && IsSelfTarget(Model.Host))
+            {
+                throw new InvalidOperationException(
+                    $"Клиент и сервер — один и тот же компьютер ({Model.Host}). Подключение к самому " +
+                    "себе запрещено: это управление машиной через неё же. Укажите адрес другого ПК.");
+            }
+
             var request = BuildConnectRequest();
             _sessionCts?.Dispose();
             _sessionCts = new CancellationTokenSource();
@@ -394,7 +404,6 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
                     AddLog("Активен защищённый рабочий стол (вход в систему / UAC).");
                 }
             }
-
             if (hello.Quality is not null)
             {
                 ApplyQualityFromServer(hello.Quality);
@@ -530,6 +539,70 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
         _store.Save();
     }
 
+    /// <summary>
+    /// Указывает ли адрес на этот же компьютер. Ловим loopback, имя своей машины и все
+    /// её сетевые адреса: подключение клиента к собственному серверу бессмысленно
+    /// (картинка сама себя, ввод сам в себя) и раньше приводило к эху.
+    /// </summary>
+    public static bool IsSelfTarget(string? host)
+    {
+        var target = (host ?? string.Empty).Trim();
+        if (target.Length == 0)
+        {
+            return false;
+        }
+
+        if (target.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            target.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+            target is "0.0.0.0" or "::" or "::1")
+        {
+            return true;
+        }
+
+        if (System.Net.IPAddress.TryParse(target, out var parsed))
+        {
+            return System.Net.IPAddress.IsLoopback(parsed) || IsLocalAddress(parsed);
+        }
+
+        // Имя узла: разрешаем и сравниваем с локальными адресами.
+        try
+        {
+            foreach (var address in System.Net.Dns.GetHostAddresses(target))
+            {
+                if (System.Net.IPAddress.IsLoopback(address) || IsLocalAddress(address))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Не удалось разрешить адрес «{target}»: {ex.Message}", nameof(RemoteSessionViewModel));
+        }
+
+        return false;
+    }
+
+    private static bool IsLocalAddress(System.Net.IPAddress address)
+    {
+        try
+        {
+            foreach (var local in System.Net.Dns.GetHostAddresses(System.Net.Dns.GetHostName()))
+            {
+                if (local.Equals(address))
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // нет сети — считаем, что адрес не наш
+        }
+
+        return false;
+    }
+
     private string? _userSessionId;
 
     public async Task DisconnectAsync()
@@ -662,9 +735,31 @@ public sealed class RemoteSessionViewModel : ViewModelBase, IAsyncDisposable
 
     public void SendInput(InputRecord record)
     {
-        if (!IsConnected || !IsController)
+        if (!IsConnected)
         {
             return;
+        }
+
+        if (!IsController)
+        {
+            // Раньше ввод пропадал молча, и это выглядело как «мышь не работает».
+            if (!_inputBlockedNotified)
+            {
+                _inputBlockedNotified = true;
+                NotificationText = "Управление у другого оператора — ввод не отправляется";
+                AddLog("Ввод не отправляется: управление принадлежит другому оператору.");
+            }
+
+            return;
+        }
+
+        _inputBlockedNotified = false;
+
+        // Диагностика ввода: по этим записям видно, дошёл ли ввод до отправки.
+        if (Log.MinLevel <= LogLevel.Trace)
+        {
+            Log.Debug($"Ввод: {record.Kind} → отправляю (в очереди {_batcher.PendingCount + 1}).",
+                nameof(RemoteSessionViewModel));
         }
 
         _batcher.Add(record);
