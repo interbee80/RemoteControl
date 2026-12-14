@@ -65,6 +65,19 @@ public ref struct CommandReader
         return true;
     }
 
+    public bool TryReadDouble(out double value)
+    {
+        if (Remaining < sizeof(double))
+        {
+            value = 0;
+            return false;
+        }
+
+        value = BinaryPrimitives.ReadDoubleLittleEndian(_data[_offset..]);
+        _offset += sizeof(double);
+        return true;
+    }
+
     /// <summary>Читает ровно столько байт, сколько указано (для полей с длиной от писателя).</summary>
     public bool TryReadRaw(int length, out ReadOnlySpan<byte> value)
     {

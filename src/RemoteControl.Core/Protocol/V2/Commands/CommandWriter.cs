@@ -34,6 +34,13 @@ public sealed class CommandWriter
         _buffer.Advance(sizeof(uint));
     }
 
+    public void WriteDouble(double value)
+    {
+        var span = _buffer.GetSpan(sizeof(double));
+        BinaryPrimitives.WriteDoubleLittleEndian(span, value);
+        _buffer.Advance(sizeof(double));
+    }
+
     public void WriteBytes(ReadOnlySpan<byte> value)
     {
         WriteUInt32((uint)value.Length);

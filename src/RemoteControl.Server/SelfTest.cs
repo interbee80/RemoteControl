@@ -56,6 +56,7 @@ public static class SelfTest
             ("Вход v2: без входа других команд нет — шлюз и TCP", TestLoginGate),
             ("Метрики v2: счётчики по типам команд", TestCommandMetrics),
             ("Настройка передачи v2: поля с идентификатором и длиной", TestTransferConfig),
+            ("Видео v2: экран, кадр, тайлы и курсор", TestVideoCommands),
         };
 
         foreach (var (name, body) in checks)
@@ -1564,6 +1565,113 @@ public static class SelfTest
         Assert(stateDecoded!.Values.FrameRate == TransferConfig.MaxFrameRate,
             "значение из действующей настройки не разобрано");
         Assert(stateDecoded.Rejected.Count == rejected.Count, "список отказов потерян");
+        return true;
+    }
+
+    /// <summary>
+    /// Команды видео v2: геометрия экрана, начало кадра, тайл (заголовок 32 байта), запрос
+    /// опорного кадра и две команды курсора — координаты и вид. Проверяется круговое
+    /// кодирование, отказ на обрезанных и недопустимых данных, а также правило «стандартный
+    /// вид курсора приходит без картинки».
+    /// </summary>
+    private static bool TestVideoCommands()
+    {
+        // 1. Геометрия экрана.
+        var screen = new VideoScreenInfoCommand(3, VideoScreenInfoCommand.AllMonitors, DesktopKind.SecureUac,
+            0, 0, 3840, 1080, 2880, 810, 0.75, "Winlogon");
+        Assert(screen.CommandType == CommandType.VideoScreenInfo, "геометрия назвала не тот тип команды");
+        Assert(VideoScreenInfoCommand.TryDecode(screen.GenerateData(), out var screenDecoded, out var screenError),
+            $"геометрия не разобрана: {screenError}");
+        Assert(screenDecoded!.GeometryId == 3 && screenDecoded.IsAllMonitors &&
+               screenDecoded.DesktopKind == DesktopKind.SecureUac &&
+               screenDecoded.SourceWidth == 3840 && screenDecoded.ImageWidth == 2880 &&
+               Math.Abs(screenDecoded.Scale - 0.75) < 0.0001 && screenDecoded.DesktopName == "Winlogon",
+            "геометрия восстановлена неверно");
+
+        // 2. Начало кадра.
+        var begin = new VideoFrameBeginCommand(42, VideoFrameFlags.KeyFrame | VideoFrameFlags.GeometryChanged,
+            3, 5, 123456);
+        Assert(begin.CommandType == CommandType.VideoFrameBegin, "начало кадра назвало не тот тип команды");
+        Assert(VideoFrameBeginCommand.TryDecode(begin.GenerateData(), out var beginDecoded, out var beginError),
+            $"начало кадра не разобрано: {beginError}");
+        Assert(beginDecoded!.FrameId == 42 && beginDecoded.IsKeyFrame && beginDecoded.TileCount == 5 &&
+               beginDecoded.TotalBytes == 123456 && beginDecoded.GeometryId == 3,
+            "начало кадра восстановлено неверно");
+        AssertThrows<ArgumentOutOfRangeException>(
+            () => new VideoFrameBeginCommand(1, VideoFrameFlags.None, 0, VideoFrameBeginCommand.MaxTiles + 1, 0),
+            "начало кадра с чрезмерным числом тайлов");
+
+        // 3. Тайл: заголовок ровно 32 байта плюс данные, всё остальное отбрасывается как порча.
+        var image = new byte[256];
+        for (var i = 0; i < image.Length; i++)
+        {
+            image[i] = (byte)(i * 3 % 251);
+        }
+
+        var tile = new VideoFrameTileCommand(42, VideoTileFormat.Jpeg, 3, 64, 32, 128, 96, image);
+        Assert(tile.CommandType == CommandType.VideoFrameTile, "тайл назвал не тот тип команды");
+        var tileData = tile.GenerateData();
+        Assert(tileData.Length == VideoFrameTileCommand.HeaderBytes + image.Length,
+            $"длина тайла {tileData.Length} вместо {VideoFrameTileCommand.HeaderBytes + image.Length}");
+        Assert(VideoFrameTileCommand.TryDecode(tileData, out var tileDecoded, out var tileError),
+            $"тайл не разобран: {tileError}");
+        Assert(tileDecoded!.FrameId == 42 && tileDecoded.X == 64 && tileDecoded.Y == 32 &&
+               tileDecoded.Width == 128 && tileDecoded.Height == 96 &&
+               tileDecoded.Format == VideoTileFormat.Jpeg &&
+               tileDecoded.ImageData.Span.SequenceEqual(image),
+            "тайл восстановлен неверно");
+        Assert(!VideoFrameTileCommand.TryDecode(tileData[..(tileData.Length - 10)], out _, out _),
+            "обрезанный тайл разобран как целый");
+
+        // 4. Запрос опорного кадра: данных нет, любой хвост — расширение, а не ошибка.
+        var keyframe = new VideoKeyframeRequestCommand();
+        Assert(keyframe.GenerateData().Length == 0, "запрос опорного кадра пришёл с данными");
+        Assert(VideoKeyframeRequestCommand.TryDecode([], out var keyframeDecoded, out _) &&
+               keyframeDecoded is not null,
+            "запрос опорного кадра не разобран");
+        Assert(VideoKeyframeRequestCommand.TryDecode([1, 2, 3], out _, out _),
+            "хвост данных сломал разбор запроса опорного кадра");
+
+        // 5. Координаты курсора: 5 байт, отдельно от вида.
+        var cursor = new VideoCursorUpdateCommand(32768, 16384, visible: false);
+        Assert(cursor.CommandType == CommandType.VideoCursorUpdate, "курсор назвал не тот тип команды");
+        var cursorData = cursor.GenerateData();
+        Assert(cursorData.Length == 5, $"координаты курсора занимают {cursorData.Length} байт вместо 5");
+        Assert(VideoCursorUpdateCommand.TryDecode(cursorData, out var cursorDecoded, out var cursorError),
+            $"координаты курсора не разобраны: {cursorError}");
+        Assert(cursorDecoded!.X == 32768 && cursorDecoded.Y == 16384 && !cursorDecoded.Visible,
+            "координаты курсора восстановлены неверно");
+        Assert(!VideoCursorUpdateCommand.TryDecode([1, 2], out _, out _), "обрезанные координаты курсора разобраны");
+
+        // 6. Вид курсора: стандартный приходит без картинки, нестандартный — только с ней.
+        var arrow = new VideoCursorShapeCommand(CursorType.Arrow);
+        Assert(arrow.CommandType == CommandType.VideoCursorShape, "вид курсора назвал не тот тип команды");
+        Assert(arrow.GenerateData().Length == 10, "стандартный вид курсора пришёл с лишними данными");
+        Assert(VideoCursorShapeCommand.TryDecode(arrow.GenerateData(), out var arrowDecoded, out var arrowError),
+            $"стандартный вид курсора не разобран: {arrowError}");
+        Assert(arrowDecoded!.CursorType == CursorType.Arrow && arrowDecoded.IsStandard &&
+               arrowDecoded.Png.IsEmpty,
+            "стандартный вид курсора восстановлен неверно");
+
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47 };
+        var custom = new VideoCursorShapeCommand(CursorType.None, 4, 7, png);
+        Assert(VideoCursorShapeCommand.TryDecode(custom.GenerateData(), out var customDecoded, out var customError),
+            $"нестандартный вид курсора не разобран: {customError}");
+        Assert(!customDecoded!.IsStandard && customDecoded.Png.Span.SequenceEqual(png) &&
+               customDecoded.HotspotX == 4 && customDecoded.HotspotY == 7,
+            "нестандартный вид курсора восстановлен неверно");
+
+        AssertThrows<ArgumentException>(() => new VideoCursorShapeCommand(CursorType.None),
+            "нестандартный вид курсора без изображения");
+
+        var header = new CommandWriter();
+        header.WriteByte((byte)CursorType.None);
+        header.WriteByte(0);
+        header.WriteUInt16(0);
+        header.WriteUInt16(0);
+        header.WriteUInt32(0);
+        Assert(!VideoCursorShapeCommand.TryDecode(header.ToArray(), out _, out _),
+            "нестандартный вид курсора без изображения разобран");
         return true;
     }
 
