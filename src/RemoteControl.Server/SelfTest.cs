@@ -7,7 +7,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Protocol.V2.Commands;
-using RemoteControl.Core.Protocol.V2.Commands.Login;
+using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Security;
@@ -1118,42 +1118,58 @@ public static class SelfTest
 
     /// <summary>
     /// Команды входа v2: данные <c>[u8 тип входа][данные входа]</c> для трёх способов —
-    /// пароль сервера, учётная запись Windows сервера, файл-ключ. Проверяется круговое
-    /// кодирование, отказ на непригодных данных (чтобы они не доходили до проверки
-    /// учётных данных) и терпимость к хвосту данных — расширение новой версией.
+    /// пароль сервера, учётная запись Windows сервера, файл-ключ. Проверяется, что команда
+    /// сама сообщает тип и собирает данные (<c>GenerateData</c>), круговое кодирование,
+    /// отказ на непригодных данных (чтобы они не доходили до проверки учётных данных)
+    /// и терпимость к хвосту данных — расширение новой версией.
     /// </summary>
     private static bool TestLoginCommands()
     {
-        CheckLoginRoundtrip(new ServerPasswordLogin("ПарольСервера-123"), "пароль сервера");
-        CheckLoginRoundtrip(new WindowsAccountLogin("Администратор", "сек-рет"), "учётная запись");
-        CheckLoginRoundtrip(new KeyFileLogin(MakeKeyBytes(32)), "файл-ключ 32 байта");
-        CheckLoginRoundtrip(new KeyFileLogin(MakeKeyBytes(256)), "файл-ключ 256 байт");
+        CheckLoginRoundtrip(new LoginCommand("ПарольСервера-123"), "пароль сервера");
+        CheckLoginRoundtrip(new LoginCommand("Администратор", "сек-рет"), "учётная запись");
+        CheckLoginRoundtrip(new LoginCommand(MakeKeyBytes(32)), "файл-ключ 32 байта");
+        CheckLoginRoundtrip(new LoginCommand(MakeKeyBytes(256)), "файл-ключ 256 байт");
 
+        // Команда сама называет свой тип и сама собирает данные.
+        var login = new LoginCommand("пароль");
+        Assert(login.CommandType == CommandType.LoginRequest, "команда входа назвала не тот тип команды");
+        Assert(login.GenerateData()[0] == (byte)LoginType.ServerPassword,
+            "тип входа должен быть первым байтом данных");
+
+        // Конструкторы не пропускают заведомо непригодное: ошибка видна там, где её допустили.
+        AssertThrows<ArgumentException>(() => new LoginCommand(string.Empty), "пустой пароль сервера");
+        AssertThrows<ArgumentException>(() => new LoginCommand(" ", "секрет"), "пустой логин учётной записи");
+        AssertThrows<ArgumentOutOfRangeException>(() => new LoginCommand(MakeKeyBytes(16)),
+            "ключ короче 32 байт");
+        AssertThrows<ArgumentOutOfRangeException>(() => new LoginCommand(MakeKeyBytes(300)),
+            "ключ длиннее 256 байт");
+
+        // То же самое, но пришедшее из сети, отвергает разбор — без исключений.
         AssertLoginRejected([], "пустые данные");
         AssertLoginRejected([9], "неизвестный тип входа");
         AssertLoginRejected([(byte)LoginType.ServerPassword, 0, 0, 0, 0], "пустой пароль");
         AssertLoginRejected([(byte)LoginType.WindowsAccount, 0, 0, 0, 0], "пустой логин");
-        AssertLoginRejected(new LoginRequestCommand(new KeyFileLogin(MakeKeyBytes(16))).Encode(),
-            "ключ короче 32 байт");
-        AssertLoginRejected(new LoginRequestCommand(new KeyFileLogin(MakeKeyBytes(300))).Encode(),
-            "ключ длиннее 256 байт");
 
-        var full = new LoginRequestCommand(new ServerPasswordLogin("пароль")).Encode();
+        var key16 = new LoginCommand(MakeKeyBytes(32)).GenerateData();
+        AssertLoginRejected(key16[..^1], "ключ короче 32 байт в данных");
+
+        var full = new LoginCommand("пароль").GenerateData();
         AssertLoginRejected(full[..(full.Length - 3)], "обрезанные данные пароля");
 
         var withTail = new byte[full.Length + 2];
         full.CopyTo(withTail, 0);
         withTail[^2] = 0xAD;
         withTail[^1] = 0xDE;
-        Assert(LoginRequestCommand.TryDecode(withTail, out var tailDecoded, out var tailError),
+        Assert(LoginCommand.TryDecode(withTail, out var tailDecoded, out var tailError),
             "хвост данных сломал разбор: " + tailError);
-        Assert(tailDecoded?.Login is ServerPasswordLogin tailPassword && tailPassword.Password == "пароль",
+        Assert(tailDecoded?.LoginType == LoginType.ServerPassword && tailDecoded.Password == "пароль",
             "при хвосте данных восстановлены неверные данные входа");
 
         foreach (var status in new[] { LoginStatus.Ok, LoginStatus.BadCredentials, LoginStatus.LockedOut })
         {
             var command = new LoginResultCommand(status, status == LoginStatus.Ok ? null : "неверный пароль");
-            var encoded = command.Encode();
+            Assert(command.CommandType == CommandType.LoginResult, "результат входа назвал не тот тип команды");
+            var encoded = command.GenerateData();
             Assert(LoginResultCommand.TryDecode(encoded, out var decoded, out var error),
                 $"результат входа {status} не разобран: {error}");
             Assert(decoded!.Status == status, "статус результата входа не совпал");
@@ -1166,24 +1182,23 @@ public static class SelfTest
         return true;
     }
 
-    private static void CheckLoginRoundtrip(LoginData login, string name)
+    private static void CheckLoginRoundtrip(LoginCommand login, string name)
     {
-        var encoded = new LoginRequestCommand(login).Encode();
+        var encoded = login.GenerateData();
         Assert(encoded.Length > 1, $"{name}: данные команды входа пусты");
-        Assert(encoded[0] == (byte)login.Type, $"{name}: тип входа должен быть первым байтом");
-        Assert(LoginRequestCommand.TryDecode(encoded, out var decoded, out var error),
+        Assert(encoded[0] == (byte)login.LoginType, $"{name}: тип входа должен быть первым байтом");
+        Assert(LoginCommand.TryDecode(encoded, out var decoded, out var error),
             $"{name}: не разобрано ({error})");
 
-        var restored = decoded!.Login;
-        var matches = login switch
+        var matches = login.LoginType switch
         {
-            ServerPasswordLogin expected => restored is ServerPasswordLogin byPassword &&
-                                            byPassword.Password == expected.Password,
-            WindowsAccountLogin expected => restored is WindowsAccountLogin byAccount &&
-                                            byAccount.UserName == expected.UserName &&
-                                            byAccount.Password == expected.Password,
-            KeyFileLogin expected => restored is KeyFileLogin byKey &&
-                                     byKey.KeyBytes.AsSpan().SequenceEqual(expected.KeyBytes),
+            LoginType.ServerPassword => decoded!.LoginType == LoginType.ServerPassword &&
+                                        decoded.Password == login.Password,
+            LoginType.WindowsAccount => decoded!.LoginType == LoginType.WindowsAccount &&
+                                        decoded.UserName == login.UserName &&
+                                        decoded.Password == login.Password,
+            LoginType.KeyFile => decoded!.LoginType == LoginType.KeyFile &&
+                                 decoded.KeyBytes.AsSpan().SequenceEqual(login.KeyBytes),
             _ => false,
         };
 
@@ -1192,9 +1207,28 @@ public static class SelfTest
 
     private static void AssertLoginRejected(byte[] data, string what)
     {
-        Assert(!LoginRequestCommand.TryDecode(data, out _, out var error),
+        Assert(!LoginCommand.TryDecode(data, out _, out var error),
             $"приняты непригодные данные входа: {what}");
         Assert(!string.IsNullOrWhiteSpace(error), $"{what}: не указана причина отказа");
+    }
+
+    private static void AssertThrows<TException>(Action action, string what) where TException : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (TException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"{what}: ожидалось {typeof(TException).Name}, получено {ex.GetType().Name}");
+        }
+
+        throw new InvalidOperationException($"{what}: ожидалось {typeof(TException).Name}, исключения не было");
     }
 
     private static byte[] MakeKeyBytes(int length)
@@ -1257,7 +1291,7 @@ public static class SelfTest
                 await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token), role: "клиент самотеста");
             await using var server = new GatedProtocol(await acceptTask, role: "сервер самотеста");
 
-            var loginReceived = new TaskCompletionSource<LoginRequestCommand?>(
+            var loginReceived = new TaskCompletionSource<LoginCommand?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             var resultReceived = new TaskCompletionSource<LoginResultCommand?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1268,7 +1302,7 @@ public static class SelfTest
             {
                 if (type == CommandType.LoginRequest)
                 {
-                    LoginRequestCommand.TryDecode(data, out var command, out _);
+                    LoginCommand.TryDecode(data, out var command, out _);
                     loginReceived.TrySetResult(command);
                     return;
                 }
@@ -1306,15 +1340,15 @@ public static class SelfTest
             Assert(otherCommands.IsEmpty, "до входа сервер отдал постороннюю команду обработчику");
 
             // 2. Вход: запрос, проверка данных сервером, результат клиенту.
-            var request = new LoginRequestCommand(new ServerPasswordLogin(password));
-            await client.Send(request.Type, request.Encode(), cts.Token);
+            var request = new LoginCommand(password);
+            await client.Send(request, cts.Token);
 
             var login = await loginReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
-            Assert(login?.Login is ServerPasswordLogin byPassword && byPassword.Password == password,
+            Assert(login?.LoginType == LoginType.ServerPassword && login.Password == password,
                 "сервер получил неверные данные входа");
 
             var result = new LoginResultCommand(LoginStatus.Ok);
-            await server.Send(result.Type, result.Encode(), cts.Token);
+            await server.Send(result, cts.Token);
             Assert(server.ApplyLoginResult(LoginStatus.Ok), "сервер не открыл сеанс после успешного входа");
 
             var clientResult = await resultReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
