@@ -115,6 +115,20 @@ public interface IProtocol : IAsyncDisposable
   соединение с `ProtocolException`: синхронизация команд потеряна, продолжать нельзя
   (§11). Неизвестный тип команды ошибкой формата не считается.
 
+Раскладка кода v2 (`src\RemoteControl.Core\Protocol\V2`) — по папкам и пространствам имён:
+
+| Папка | Пространство имён | Что лежит |
+|---|---|---|
+| `Interfaces` | `RemoteControl.Core.Protocol.V2.Interfaces` | контракты: `IProtocol`, делегат `CommandReceivedHandler` |
+| `Enums` | `RemoteControl.Core.Protocol.V2.Enums` | перечисления: `CommandType` |
+| `Commands` | `RemoteControl.Core.Protocol.V2.Commands` | команды и их формат: `CommandFraming`, дальше — классы команд |
+| `Protocols` | `RemoteControl.Core.Protocol.V2.Protocols` | реализации обмена: `CommandProtocol`, `ProtocolException` |
+
+Правило на будущее: контракт — в `Interfaces`, значение перечисления — в `Enums`, всё, что
+описывает содержимое команды, — в `Commands`, всё, что гоняет байты по соединению, — в
+`Protocols`. Так новый код не тянет за собой транспорт, а транспорт не знает, какие
+команды существуют.
+
 ## 5. Соединения данных и их политика
 
 | Соединение | Направление | Гарантии | Переполнение очереди |

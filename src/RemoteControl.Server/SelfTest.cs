@@ -6,7 +6,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using RemoteControl.Core.Protocol.V1;
-using RemoteControl.Core.Protocol.V2;
+using RemoteControl.Core.Protocol.V2.Commands;
+using RemoteControl.Core.Protocol.V2.Enums;
+using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Security;
 using RemoteControl.Core.Video;
 #pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md

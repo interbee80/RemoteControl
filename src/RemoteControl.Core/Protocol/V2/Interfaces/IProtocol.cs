@@ -1,4 +1,6 @@
-namespace RemoteControl.Core.Protocol.V2;
+using RemoteControl.Core.Protocol.V2.Enums;
+
+namespace RemoteControl.Core.Protocol.V2.Interfaces;
 
 /// <summary>
 /// Обработчик принятой команды: тип и данные как есть, без разбора.

@@ -1,7 +1,10 @@
 using System.Net.Sockets;
 using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Protocol.V2.Commands;
+using RemoteControl.Core.Protocol.V2.Enums;
+using RemoteControl.Core.Protocol.V2.Interfaces;
 
-namespace RemoteControl.Core.Protocol.V2;
+namespace RemoteControl.Core.Protocol.V2.Protocols;
 
 /// <summary>
 /// Обмен командами поверх потока: формат <c>[u16 тип][u32 длина][данные]</c>, один цикл

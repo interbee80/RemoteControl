@@ -1,4 +1,4 @@
-namespace RemoteControl.Core.Protocol.V2;
+namespace RemoteControl.Core.Protocol.V2.Enums;
 
 /// <summary>
 /// Типы команд обмена RemoteControl v2. На проводе — u16 little-endian, первое поле

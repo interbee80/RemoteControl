@@ -1,4 +1,4 @@
-namespace RemoteControl.Core.Protocol.V2;
+namespace RemoteControl.Core.Protocol.V2.Protocols;
 
 /// <summary>
 /// Нарушение формата обмена: заголовок команды невозможно разобрать, длина данных

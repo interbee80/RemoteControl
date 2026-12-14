@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
+using RemoteControl.Core.Protocol.V2.Enums;
 
-namespace RemoteControl.Core.Protocol.V2;
+namespace RemoteControl.Core.Protocol.V2.Commands;
 
 /// <summary>
 /// Формат команды на проводе — жёсткий и минимальный, 6 байт заголовка:
