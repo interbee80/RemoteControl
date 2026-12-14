@@ -24,15 +24,22 @@ public partial class App : Application
 
         Log.Info($"RemoteControl Client {typeof(App).Assembly.GetName().Version} запущен.", category: "CLIENT");
 
-        // Режим просмотра по протоколу v2: отдельное окно, основной интерфейс не поднимаем.
-        if (V2.V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword))
+        // По умолчанию клиент работает на новом протоколе: отдельное окно подключения и
+        // просмотра. Прежний интерфейс на старом протоколе поднимается флагом --classic.
+        var classic = e.Args.Any(argument =>
+            string.Equals(argument, "--classic", StringComparison.OrdinalIgnoreCase));
+
+        if (!classic)
         {
             ShutdownMode = ShutdownMode.OnMainWindowClose;
+            V2.V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword);
             var view = V2.V2ViewWindow.Create(viewHost, viewPort, viewPassword);
             MainWindow = view;
             view.Show();
             return;
         }
+
+        Log.Info("Клиент запущен в прежнем режиме (--classic): старый протокол.", category: "CLIENT");
 
         Shell = new MainViewModel(Dispatcher);
         var window = new MainWindow { DataContext = Shell };
