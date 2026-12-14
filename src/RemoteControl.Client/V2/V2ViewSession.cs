@@ -129,9 +129,29 @@ public sealed class V2ViewSession : IAsyncDisposable
                 await control.DisposeAsync().ConfigureAwait(false);
             }
 
-            return (null, $"{ex.GetType().Name}: {ex.Message}");
+            return (null, Describe(ex, host, port));
         }
     }
+
+    /// <summary>
+    /// Переводит типовые сбои подключения в понятный текст: чаще всего дело в том, что сервер
+    /// нового протокола не запущен, а на порту отвечает сервер старого.
+    /// </summary>
+    private static string Describe(Exception exception, string host, int port) => exception switch
+    {
+        SocketException socket => $"на {host}:{port} никто не слушает ({socket.SocketErrorCode}). " +
+                                  "Для просмотра нужен сервер нового протокола: RemoteControl.Server.exe " +
+                                  "--v2-screen --port " + port,
+
+        TimeoutException => $"соединение с {host}:{port} открыто, но сервер не ответил на вход. " +
+                            "Похоже, на этом порту сервер старого протокола: он не понимает вход нового " +
+                            "протокола. Нужен RemoteControl.Server.exe --v2-screen",
+
+        AuthenticationException or CryptographicException =>
+            $"не удалось договориться о шифровании с {host}:{port}: {exception.Message}",
+
+        _ => $"{exception.GetType().Name}: {exception.Message}",
+    };
 
     /// <summary>Просит опорный кадр (если картинка разошлась).</summary>
     public Task RequestKeyframeAsync(CancellationToken cancellationToken)

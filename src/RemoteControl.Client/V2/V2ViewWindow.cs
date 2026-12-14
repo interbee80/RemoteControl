@@ -66,7 +66,8 @@ public sealed class V2ViewWindow : Window
         _passwordBox.Password = password;
 
         _status.Foreground = Brushes.Gainsboro;
-        _status.Text = "Укажите адрес сервера и пароль, затем «Подключиться».";
+        _status.Text = "Укажите адрес сервера и пароль, затем «Подключиться». " +
+                           "Сервер нового протокола запускается так: RemoteControl.Server.exe --v2-screen --port 7451 --password «пароль».";
         _connectButton.Click += async (_, _) => await ConnectAsync();
 
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 6, 8, 6) };
