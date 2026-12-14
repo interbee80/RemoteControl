@@ -51,6 +51,7 @@ public static class SelfTest
             ("Команды v2: формат [тип][длина][данные] и IProtocol по TCP", TestCommandProtocol),
             ("Вход v2: три способа, кодирование и разбор команды", TestLoginCommands),
             ("Вход v2: без входа других команд нет — шлюз и TCP", TestLoginGate),
+            ("Метрики v2: счётчики по типам команд", TestCommandMetrics),
         };
 
         foreach (var (name, body) in checks)
@@ -1333,11 +1334,15 @@ public static class SelfTest
             }
 
             Assert(refused, "до входа посторонняя команда ушла, хотя должна быть запрещена");
+            Assert(client.Metrics.For((CommandType)0x0200).DroppedCommands == 1,
+                "клиент не посчитал команду, отброшенную правилом входа");
 
             // …а отправленная в обход шлюза — не доходит до обработчика на сервере.
             await client.Inner.Send((CommandType)0x0200, forbidden, cts.Token);
             await Task.Delay(150, cts.Token);
             Assert(otherCommands.IsEmpty, "до входа сервер отдал постороннюю команду обработчику");
+            Assert(server.Metrics.For((CommandType)0x0200).DroppedCommands == 1,
+                "сервер не посчитал команду, отброшенную правилом входа");
 
             // 2. Вход: запрос, проверка данных сервером, результат клиенту.
             var request = new LoginCommand(password);
@@ -1363,12 +1368,89 @@ public static class SelfTest
             Assert(delivered.Type == (CommandType)0x0200, "после входа пришла другая команда");
             Assert(delivered.Data.AsSpan().SequenceEqual(forbidden), "данные команды после входа повреждены");
 
+            // 4. Метрики обеих сторон совпадают с тем, что произошло на самом деле.
+            //    «Принято» считает транспорт (сколько дошло по проводу), «отброшено» — правило
+            //    входа, поэтому по типу 0x0200 пришло две команды (одна до входа, одна после),
+            //    из них одна отброшена.
+            var foreign = server.Metrics.For((CommandType)0x0200);
+            Assert(foreign.ReceivedCommands == 2,
+                $"сервер принял {foreign.ReceivedCommands} команды 0x0200 вместо 2");
+            Assert(foreign.DroppedCommands == 1, "сервер не отметил команду, отброшенную до входа");
+            Assert(server.Metrics.For(CommandType.LoginRequest).ReceivedCommands == 1,
+                "сервер не посчитал принятую команду входа");
+            Assert(client.Metrics.For(CommandType.LoginRequest).SentCommands == 1,
+                "клиент не посчитал отправленную команду входа");
+            Assert(client.Metrics.SentCommands == 3,
+                $"клиент отправил {client.Metrics.SentCommands} команд вместо 3 (вход и две команды 0x0200)");
+
             return true;
         }
         finally
         {
             listener.Stop();
         }
+    }
+
+    /// <summary>
+    /// Метрики по типам команд: сколько отправлено, принято, отброшено и не разобрано,
+    /// размеры данных, наибольшая команда типа, время последней команды; снимок
+    /// отсортирован по типу, описание для журнала содержит типы.
+    /// </summary>
+    private static bool TestCommandMetrics()
+    {
+        var metrics = new CommandMetrics();
+        Assert(metrics.TotalCommands == 0, "новые метрики должны быть пустыми");
+        Assert(metrics.Snapshot().Count == 0, "снимок пустых метрик должен быть пустым");
+
+        metrics.Add(CommandType.LoginRequest, CommandFlow.Sent, 10);
+        metrics.Add(CommandType.LoginRequest, CommandFlow.Sent, 30);
+        metrics.Add(CommandType.LoginResult, CommandFlow.Received, 5);
+        metrics.Add((CommandType)0x0101, CommandFlow.Received, 2000);
+        metrics.Add((CommandType)0x0101, CommandFlow.Dropped, 7);
+        metrics.Add(CommandType.Unknown, CommandFlow.Failed, 6);
+        metrics.Add(CommandType.Pong, CommandFlow.Sent, 8);
+
+        Assert(metrics.SentCommands == 3 && metrics.SentBytes == 48,
+            $"отправлено {metrics.SentCommands} команд / {metrics.SentBytes} байт вместо 3 / 48");
+        Assert(metrics.ReceivedCommands == 2 && metrics.ReceivedBytes == 2005,
+            $"принято {metrics.ReceivedCommands} команд / {metrics.ReceivedBytes} байт вместо 2 / 2005");
+        Assert(metrics.DroppedCommands == 1, "отброшенные команды посчитаны неверно");
+        Assert(metrics.FailedCommands == 1, "неразобранные команды посчитаны неверно");
+        Assert(metrics.TotalCommands == 7, $"всего команд {metrics.TotalCommands} вместо 7");
+
+        var login = metrics.For(CommandType.LoginRequest);
+        Assert(login.SentCommands == 2 && login.SentBytes == 40, "по типу: отправленные посчитаны неверно");
+        Assert(login.ReceivedCommands == 0 && login.DroppedCommands == 0, "по типу: лишние счётчики");
+        Assert(login.MaxBytes == 30, $"по типу: наибольший размер {login.MaxBytes} вместо 30");
+        Assert(login.LastSentUtc is not null, "по типу: не записано время последней отправки");
+
+        var tile = metrics.For((CommandType)0x0101);
+        Assert(tile.ReceivedCommands == 1 && tile.ReceivedBytes == 2000,
+            "по типу: принятые команды посчитаны неверно");
+        Assert(tile.DroppedCommands == 1, "по типу: отброшенные команды посчитаны неверно");
+        Assert(tile.TotalCommands == 2, "по типу: итог по типу неверен");
+
+        var absent = metrics.For(CommandType.Bye);
+        Assert(absent.TotalCommands == 0 && absent.LastSentUtc is null && absent.LastReceivedUtc is null,
+            "по типу: не встречавшийся тип должен давать нули");
+        Assert(metrics.For(CommandType.Bye).Equals(absent), "по типу: снимок одного типа нестабилен");
+
+        var snapshot = metrics.Snapshot();
+        Assert(snapshot.Count == 5, $"в снимке {snapshot.Count} типов вместо 5");
+        for (var i = 1; i < snapshot.Count; i++)
+        {
+            Assert((ushort)snapshot[i - 1].CommandType < (ushort)snapshot[i].CommandType,
+                "снимок метрик не отсортирован по типу");
+        }
+
+        var described = metrics.Describe();
+        Assert(described.Contains("LoginRequest", StringComparison.Ordinal) &&
+               described.Contains("Pong", StringComparison.Ordinal),
+            "в описании для журнала нет типов команд");
+
+        metrics.Reset();
+        Assert(metrics.TotalCommands == 0 && metrics.Snapshot().Count == 0, "сброс метрик не очистил счётчики");
+        return true;
     }
 
     private static void Assert(bool condition, string message)

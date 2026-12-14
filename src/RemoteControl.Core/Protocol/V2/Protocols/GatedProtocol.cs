@@ -27,6 +27,7 @@ public sealed class GatedProtocol : IProtocol
     private readonly IProtocol _inner;
     private readonly LoginGate _gate;
     private readonly string _role;
+    private readonly CommandMetrics _metrics;
 
     /// <param name="inner">Протокол обмена, поверх которого действует правило входа.</param>
     /// <param name="gate">Состояние сеанса; по умолчанию создаётся новое (без входа).</param>
@@ -37,6 +38,10 @@ public sealed class GatedProtocol : IProtocol
         _gate = gate ?? new LoginGate();
         _role = role;
 
+        // Счётчики берём у транспорта, если он их ведёт: тогда по одному типу команды видно
+        // всю её судьбу — и то, что дошло, и то, что отбросило правило входа.
+        _metrics = (inner as CommandProtocol)?.Metrics ?? new CommandMetrics();
+
         _inner.Recv += OnInnerRecv;
         if (_inner is CommandProtocol concrete)
         {
@@ -46,6 +51,9 @@ public sealed class GatedProtocol : IProtocol
 
     /// <summary>Состояние сеанса и правило входа.</summary>
     public LoginGate Gate => _gate;
+
+    /// <summary>Счётчики по типам команд, включая отброшенные правилом входа.</summary>
+    public CommandMetrics Metrics => _metrics;
 
     /// <summary>Протокол под обёрткой (доступ к счётчикам и признаку соединения).</summary>
     public IProtocol Inner => _inner;
@@ -68,6 +76,7 @@ public sealed class GatedProtocol : IProtocol
     {
         if (!_gate.CanSend(type))
         {
+            _metrics.Add(type, CommandFlow.Dropped, data.Length);
             throw new ProtocolException(_gate.IsClosed
                 ? $"Соединение закрыто: команда {type} не может быть отправлена."
                 : $"Команда {type} запрещена до входа: сначала вход (LoginRequest/LoginResult).");
@@ -98,6 +107,7 @@ public sealed class GatedProtocol : IProtocol
             // До входа всё, кроме самого входа, — либо ошибка клиента, либо чужая попытка
             // воспользоваться соединением. Рвём за это соединение не будем: правило
             // соблюдается отбрасыванием, а разбираться с нарушителем — дело уровня выше.
+            _metrics.Add(type, CommandFlow.Dropped, data.Length);
             Log.Warn($"[{_role}] команда {type} отброшена: вход не выполнен ({data.Length} байт).",
                 nameof(GatedProtocol));
             return;
