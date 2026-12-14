@@ -5,10 +5,13 @@ using System.Drawing.Imaging;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
+using RemoteControl.Core.Exceptions;
+using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Protocol.V2.Commands;
 using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
+using RemoteControl.Core.Protocol.V2.Extensions;
 using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Security;
 using RemoteControl.Core.Video;
@@ -1281,6 +1284,7 @@ public static class SelfTest
     private static async Task<bool> TestLoginGateOverTcpAsync()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var metrics = MetricsSnapshot.Start();
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         try
@@ -1334,15 +1338,15 @@ public static class SelfTest
             }
 
             Assert(refused, "до входа посторонняя команда ушла, хотя должна быть запрещена");
-            Assert(client.Metrics.For((CommandType)0x0200).DroppedCommands == 1,
-                "клиент не посчитал команду, отброшенную правилом входа");
+            Assert(metrics.Commands((CommandType)0x0200, CommandFlow.Dropped) == 1,
+                "не посчитана команда, отброшенная правилом входа у клиента");
 
             // …а отправленная в обход шлюза — не доходит до обработчика на сервере.
             await client.Inner.Send((CommandType)0x0200, forbidden, cts.Token);
             await Task.Delay(150, cts.Token);
             Assert(otherCommands.IsEmpty, "до входа сервер отдал постороннюю команду обработчику");
-            Assert(server.Metrics.For((CommandType)0x0200).DroppedCommands == 1,
-                "сервер не посчитал команду, отброшенную правилом входа");
+            Assert(metrics.Commands((CommandType)0x0200, CommandFlow.Dropped) == 2,
+                "не посчитана команда, отброшенная правилом входа и на клиенте, и на сервере");
 
             // 2. Вход: запрос, проверка данных сервером, результат клиенту.
             var request = new LoginCommand(password);
@@ -1368,20 +1372,21 @@ public static class SelfTest
             Assert(delivered.Type == (CommandType)0x0200, "после входа пришла другая команда");
             Assert(delivered.Data.AsSpan().SequenceEqual(forbidden), "данные команды после входа повреждены");
 
-            // 4. Метрики обеих сторон совпадают с тем, что произошло на самом деле.
-            //    «Принято» считает транспорт (сколько дошло по проводу), «отброшено» — правило
-            //    входа, поэтому по типу 0x0200 пришло две команды (одна до входа, одна после),
-            //    из них одна отброшена.
-            var foreign = server.Metrics.For((CommandType)0x0200);
-            Assert(foreign.ReceivedCommands == 2,
-                $"сервер принял {foreign.ReceivedCommands} команды 0x0200 вместо 2");
-            Assert(foreign.DroppedCommands == 1, "сервер не отметил команду, отброшенную до входа");
-            Assert(server.Metrics.For(CommandType.LoginRequest).ReceivedCommands == 1,
-                "сервер не посчитал принятую команду входа");
-            Assert(client.Metrics.For(CommandType.LoginRequest).SentCommands == 1,
-                "клиент не посчитал отправленную команду входа");
-            Assert(client.Metrics.SentCommands == 3,
-                $"клиент отправил {client.Metrics.SentCommands} команд вместо 3 (вход и две команды 0x0200)");
+            // 4. Метрики совпадают с тем, что произошло на самом деле. Обе стороны в одном
+            //    процессе, поэтому слушатель видит измерения обоих участников: команда 0x0200
+            //    дважды ушла по проводу (в обход шлюза и после входа) и дважды была принята,
+            //    а из приёма одна отброшена правилом входа.
+            Assert(metrics.Commands((CommandType)0x0200, CommandFlow.Sent) == 2,
+                $"отправлено {metrics.Commands((CommandType)0x0200, CommandFlow.Sent)} команд 0x0200 вместо 2");
+            Assert(metrics.Commands((CommandType)0x0200, CommandFlow.Received) == 2,
+                $"принято {metrics.Commands((CommandType)0x0200, CommandFlow.Received)} команд 0x0200 вместо 2");
+            Assert(metrics.Commands(CommandType.LoginRequest, CommandFlow.Sent) == 1,
+                "отправка команды входа не посчитана");
+            Assert(metrics.Commands(CommandType.LoginRequest, CommandFlow.Received) == 1,
+                "приём команды входа не посчитан");
+            Assert(metrics.Commands(CommandType.LoginResult, CommandFlow.Sent) == 1 &&
+                   metrics.Commands(CommandType.LoginResult, CommandFlow.Received) == 1,
+                "результат входа посчитан неверно");
 
             return true;
         }
@@ -1392,64 +1397,77 @@ public static class SelfTest
     }
 
     /// <summary>
-    /// Метрики по типам команд: сколько отправлено, принято, отброшено и не разобрано,
-    /// размеры данных, наибольшая команда типа, время последней команды; снимок
-    /// отсортирован по типу, описание для журнала содержит типы.
+    /// Метрики на System.Diagnostics.Metrics: измерения Meter «RemoteControl» ловятся
+    /// слушателем и раскладываются по типу команды и её судьбе (отправлено, принято,
+    /// отброшено, не разобрано), с размером данных, наибольшей командой и временем.
+    /// Проверяется и счётчик активных соединений.
     /// </summary>
     private static bool TestCommandMetrics()
     {
-        var metrics = new CommandMetrics();
-        Assert(metrics.TotalCommands == 0, "новые метрики должны быть пустыми");
-        Assert(metrics.Snapshot().Count == 0, "снимок пустых метрик должен быть пустым");
+        using var snapshot = MetricsSnapshot.Start();
+        Assert(snapshot.Commands() == 0, "новый слушатель должен начинать с нуля");
+        Assert(snapshot.CommandSummary().Count == 0, "снимок без измерений должен быть пустым");
+        Assert(snapshot.Describe().Length > 0, "описание пустого снимка должно быть непустым");
 
-        metrics.Add(CommandType.LoginRequest, CommandFlow.Sent, 10);
-        metrics.Add(CommandType.LoginRequest, CommandFlow.Sent, 30);
-        metrics.Add(CommandType.LoginResult, CommandFlow.Received, 5);
-        metrics.Add((CommandType)0x0101, CommandFlow.Received, 2000);
-        metrics.Add((CommandType)0x0101, CommandFlow.Dropped, 7);
-        metrics.Add(CommandType.Unknown, CommandFlow.Failed, 6);
-        metrics.Add(CommandType.Pong, CommandFlow.Sent, 8);
+        RemoteControlMetrics.RecordCommand(CommandType.LoginRequest, CommandFlow.Sent, 10);
+        RemoteControlMetrics.RecordCommand(CommandType.LoginRequest, CommandFlow.Sent, 30);
+        RemoteControlMetrics.RecordCommand(CommandType.LoginResult, CommandFlow.Received, 5);
+        RemoteControlMetrics.RecordCommand((CommandType)0x0101, CommandFlow.Received, 2000);
+        RemoteControlMetrics.RecordCommand((CommandType)0x0101, CommandFlow.Dropped, 7);
+        RemoteControlMetrics.RecordCommand(CommandType.Unknown, CommandFlow.Failed, 6);
+        RemoteControlMetrics.RecordCommand(CommandType.Pong, CommandFlow.Sent, 8);
 
-        Assert(metrics.SentCommands == 3 && metrics.SentBytes == 48,
-            $"отправлено {metrics.SentCommands} команд / {metrics.SentBytes} байт вместо 3 / 48");
-        Assert(metrics.ReceivedCommands == 2 && metrics.ReceivedBytes == 2005,
-            $"принято {metrics.ReceivedCommands} команд / {metrics.ReceivedBytes} байт вместо 2 / 2005");
-        Assert(metrics.DroppedCommands == 1, "отброшенные команды посчитаны неверно");
-        Assert(metrics.FailedCommands == 1, "неразобранные команды посчитаны неверно");
-        Assert(metrics.TotalCommands == 7, $"всего команд {metrics.TotalCommands} вместо 7");
+        Assert(snapshot.Commands(flow: CommandFlow.Sent) == 3 &&
+               snapshot.CommandBytes(flow: CommandFlow.Sent) == 48,
+            $"отправлено {snapshot.Commands(flow: CommandFlow.Sent)} команд / " +
+            $"{snapshot.CommandBytes(flow: CommandFlow.Sent)} байт вместо 3 / 48");
+        Assert(snapshot.Commands(flow: CommandFlow.Received) == 2 &&
+               snapshot.CommandBytes(flow: CommandFlow.Received) == 2005,
+            $"принято {snapshot.Commands(flow: CommandFlow.Received)} команд / " +
+            $"{snapshot.CommandBytes(flow: CommandFlow.Received)} байт вместо 2 / 2005");
+        Assert(snapshot.Commands(flow: CommandFlow.Dropped) == 1, "отброшенные команды посчитаны неверно");
+        Assert(snapshot.Commands(flow: CommandFlow.Failed) == 1, "неразобранные команды посчитаны неверно");
+        Assert(snapshot.Commands() == 7, $"всего команд {snapshot.Commands()} вместо 7");
 
-        var login = metrics.For(CommandType.LoginRequest);
+        var summary = snapshot.CommandSummary();
+        Assert(summary.Count == 5, $"в снимке {summary.Count} типов вместо 5");
+
+        var login = summary.First(metrics => metrics.CommandType == CommandType.LoginRequest);
         Assert(login.SentCommands == 2 && login.SentBytes == 40, "по типу: отправленные посчитаны неверно");
         Assert(login.ReceivedCommands == 0 && login.DroppedCommands == 0, "по типу: лишние счётчики");
         Assert(login.MaxBytes == 30, $"по типу: наибольший размер {login.MaxBytes} вместо 30");
         Assert(login.LastSentUtc is not null, "по типу: не записано время последней отправки");
 
-        var tile = metrics.For((CommandType)0x0101);
+        var tile = summary.First(metrics => metrics.CommandType == (CommandType)0x0101);
         Assert(tile.ReceivedCommands == 1 && tile.ReceivedBytes == 2000,
             "по типу: принятые команды посчитаны неверно");
         Assert(tile.DroppedCommands == 1, "по типу: отброшенные команды посчитаны неверно");
         Assert(tile.TotalCommands == 2, "по типу: итог по типу неверен");
 
-        var absent = metrics.For(CommandType.Bye);
-        Assert(absent.TotalCommands == 0 && absent.LastSentUtc is null && absent.LastReceivedUtc is null,
-            "по типу: не встречавшийся тип должен давать нули");
-        Assert(metrics.For(CommandType.Bye).Equals(absent), "по типу: снимок одного типа нестабилен");
-
-        var snapshot = metrics.Snapshot();
-        Assert(snapshot.Count == 5, $"в снимке {snapshot.Count} типов вместо 5");
-        for (var i = 1; i < snapshot.Count; i++)
+        for (var i = 1; i < summary.Count; i++)
         {
-            Assert((ushort)snapshot[i - 1].CommandType < (ushort)snapshot[i].CommandType,
+            Assert((ushort)summary[i - 1].CommandType < (ushort)summary[i].CommandType,
                 "снимок метрик не отсортирован по типу");
         }
 
-        var described = metrics.Describe();
-        Assert(described.Contains("LoginRequest", StringComparison.Ordinal) &&
-               described.Contains("Pong", StringComparison.Ordinal),
-            "в описании для журнала нет типов команд");
+        var described = snapshot.Describe();
+        Assert(described.Contains(RemoteControlMetrics.InstrumentCommands, StringComparison.Ordinal) &&
+               described.Contains("LoginRequest", StringComparison.Ordinal),
+            "в описании для журнала нет инструмента или типа команды");
 
-        metrics.Reset();
-        Assert(metrics.TotalCommands == 0 && metrics.Snapshot().Count == 0, "сброс метрик не очистил счётчики");
+        // Соединения: открыто/закрыто — стандартный счётчик вверх/вниз.
+        RemoteControlMetrics.RecordConnectionOpened();
+        Assert(snapshot.Total(RemoteControlMetrics.InstrumentConnectionsActive) == 1,
+            "активное соединение не посчитано");
+        RemoteControlMetrics.RecordConnectionClosed(withError: false, seconds: 1.5);
+        Assert(snapshot.Total(RemoteControlMetrics.InstrumentConnectionsActive) == 0,
+            "закрытое соединение не снято со счётчика");
+        Assert(snapshot.Total(RemoteControlMetrics.InstrumentConnectionsClosed) == 1,
+            "закрытие соединения не посчитано");
+
+        snapshot.Reset();
+        Assert(snapshot.Commands() == 0 && snapshot.CommandSummary().Count == 0,
+            "сброс снимка не очистил измерения");
         return true;
     }
 

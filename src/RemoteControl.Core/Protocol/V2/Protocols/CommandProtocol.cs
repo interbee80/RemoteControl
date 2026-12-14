@@ -1,5 +1,7 @@
 using System.Net.Sockets;
 using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Exceptions;
+using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V2.Commands;
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Protocol.V2.Interfaces;
@@ -24,9 +26,9 @@ public sealed class CommandProtocol : IProtocol
     /// </summary>
     private readonly byte[] _sendHeader = new byte[CommandFraming.HeaderSize];
 
-    private readonly CommandMetrics _metrics = new();
-
     private Stream? _stream;
+    private DateTime _connectedUtc;
+    private bool _connectionRecorded;
     private TcpClient? _client;
     private Task? _receiveLoop;
     private int _closed;
@@ -59,12 +61,6 @@ public sealed class CommandProtocol : IProtocol
 
     public long ReceivedBytes => Interlocked.Read(ref _receivedBytes);
 
-    /// <summary>
-    /// Счётчики по типам команд: что и сколько отправлено, принято, отброшено, не разобрано.
-    /// Собираются всегда и почти бесплатно — по ним видно, что именно растёт, когда сеанс
-    /// начинает тормозить.
-    /// </summary>
-    public CommandMetrics Metrics => _metrics;
 
     /// <inheritdoc />
     public Task Init(Stream stream, CancellationToken cancellationToken = default)
@@ -83,7 +79,10 @@ public sealed class CommandProtocol : IProtocol
         }
 
         _stream = stream;
-        LastReceivedUtc = DateTime.UtcNow;
+        _connectedUtc = DateTime.UtcNow;
+        LastReceivedUtc = _connectedUtc;
+        _connectionRecorded = true;
+        RemoteControlMetrics.RecordConnectionOpened();
         _receiveLoop = Task.Run(() => ReceiveLoopAsync(_cts.Token), CancellationToken.None);
         Log.Debug($"Обмен командами запущен: {Describe(stream)}", nameof(CommandProtocol));
         return Task.CompletedTask;
@@ -121,7 +120,7 @@ public sealed class CommandProtocol : IProtocol
             // при каждой записи. FlushAsync на SslStream стоит дорого и на каждом кадре не нужен.
             Interlocked.Increment(ref _sentCommands);
             Interlocked.Add(ref _sentBytes, data.Length + CommandFraming.HeaderSize);
-            _metrics.Add(type, CommandFlow.Sent, data.Length);
+            RemoteControlMetrics.RecordCommand(type, CommandFlow.Sent, data.Length);
         }
         finally
         {
@@ -188,7 +187,7 @@ public sealed class CommandProtocol : IProtocol
 
                 if (!CommandFraming.TryReadHeader(header, out var type, out var length))
                 {
-                    _metrics.Add(CommandType.Unknown, CommandFlow.Failed, CommandFraming.HeaderSize);
+                    RemoteControlMetrics.RecordCommand(CommandType.Unknown, CommandFlow.Failed, CommandFraming.HeaderSize);
                     throw new ProtocolException(
                         "Некорректный заголовок команды: " + Convert.ToHexString(header) +
                         ". Синхронизация обмена потеряна.");
@@ -211,7 +210,7 @@ public sealed class CommandProtocol : IProtocol
                 LastReceivedUtc = DateTime.UtcNow;
                 Interlocked.Increment(ref _receivedCommands);
                 Interlocked.Add(ref _receivedBytes, length + CommandFraming.HeaderSize);
-                _metrics.Add(type, CommandFlow.Received, length);
+                RemoteControlMetrics.RecordCommand(type, CommandFlow.Received, length);
                 RaiseRecv(type, data);
             }
         }
@@ -309,12 +308,16 @@ public sealed class CommandProtocol : IProtocol
                 nameof(CommandProtocol));
         }
 
-        // Итоги по типам команд пишутся всегда: именно они отвечают на вопрос «почему
-        // сеанс был плохим» — что росло, что отбрасывалось, что не разбиралось.
-        if (_metrics.TotalCommands > 0)
+        if (_connectionRecorded)
         {
-            Log.Debug($"Итоги обмена командами ({(reason is null ? "штатное закрытие" : "с ошибкой")}): " +
-                      _metrics.Describe(), nameof(CommandProtocol));
+            _connectionRecorded = false;
+            RemoteControlMetrics.RecordConnectionClosed(reason is not null,
+                (DateTime.UtcNow - _connectedUtc).TotalSeconds);
+
+            Log.Debug($"Обмен командами завершён ({(reason is null ? "штатное закрытие" : "с ошибкой")}): " +
+                      $"отправлено {SentCommands} команд / {SentBytes} байт, " +
+                      $"принято {ReceivedCommands} команд / {ReceivedBytes} байт; " +
+                      "разбивка по типам — метрики Meter «RemoteControl».", nameof(CommandProtocol));
         }
 
         var closed = Closed;

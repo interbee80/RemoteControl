@@ -96,7 +96,10 @@ InputInjector перед каждым SendInput переключал поток 
 * `src\RemoteControl.Core\Protocol\V2` — **новый протокол**, который пишется вместо
   v1. Всё новое — только здесь. Раскладка по папкам-пространствам имён:
   `Interfaces` (контракты), `Enums` (перечисления), `Commands` (команды и их формат),
-  `Protocols` (реализации обмена).
+  `Extensions` (расширения протокола), `Protocols` (реализации обмена).
+* `src\RemoteControl.Core\Metrics` — метрики на `System.Diagnostics.Metrics`
+  (один `Meter` на приложение: он нужен не только протоколу).
+* `src\RemoteControl.Core\Exceptions` — исключения Core.
 
 Правила перехода:
 

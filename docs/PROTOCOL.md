@@ -120,14 +120,24 @@ public interface IProtocol : IAsyncDisposable
 | Папка | Пространство имён | Что лежит |
 |---|---|---|
 | `Interfaces` | `RemoteControl.Core.Protocol.V2.Interfaces` | контракты: `IProtocol`, делегат `CommandReceivedHandler` |
-| `Enums` | `RemoteControl.Core.Protocol.V2.Enums` | перечисления: `CommandType`, `LoginType`, `LoginStatus`, `SessionState` |
+| `Enums` | `RemoteControl.Core.Protocol.V2.Enums` | перечисления: `CommandType`, `LoginType`, `LoginStatus`, `SessionState`, `CommandFlow` |
 | `Commands` | `RemoteControl.Core.Protocol.V2.Commands` | формат и кодек (`CommandFraming`, `CommandWriter`/`CommandReader`); команды — в `Commands.CommandData` |
-| `Protocols` | `RemoteControl.Core.Protocol.V2.Protocols` | реализации обмена: `CommandProtocol`, `ProtocolException`, `LoginGate`, `GatedProtocol` |
+| `Extensions` | `RemoteControl.Core.Protocol.V2.Extensions` | расширения протокола: `Send(BaseCommandData)` — отправка командой в одну строку |
+| `Protocols` | `RemoteControl.Core.Protocol.V2.Protocols` | реализации обмена: `CommandProtocol`, `LoginGate`, `GatedProtocol` |
+
+Рядом с протоколом, но в корне Core — то, что нужно не только протоколу:
+
+| Папка | Пространство имён | Что лежит |
+|---|---|---|
+| `Metrics` | `RemoteControl.Core.Metrics` | метрики на `System.Diagnostics.Metrics`: `Meter`, инструменты, снимок для журнала и тестов |
+| `Exceptions` | `RemoteControl.Core.Exceptions` | исключения Core: `ProtocolException` и будущие |
+
+Исключения протокола v1 (`RpcException`, `RcProtocolException`) остаются внутри `Protocol\V1`:
+папка заморожена и удаляется целиком вместе с протоколом, выносить оттуда нечего.
 
 Правило на будущее: контракт — в `Interfaces`, значение перечисления — в `Enums`, всё, что
-описывает содержимое команды, — в `Commands`, всё, что гоняет байты по соединению, — в
-`Protocols`. Так новый код не тянет за собой транспорт, а транспорт не знает, какие
-команды существуют.
+описывает содержимое команды, — в `Commands`, расширения — в `Extensions`, всё, что гоняет
+байты по соединению, — в `Protocols`. Метрики и исключения — общие для Core, не протокольные.
 
 ### 4.2. Команды входа
 
@@ -377,27 +387,34 @@ i32 tileCount
 
 ## 12. Метрики
 
-### 12.1. По типам команд (сделано)
+### 12.1. На System.Diagnostics.Metrics (сделано)
 
-`CommandMetrics` (`Protocols\CommandMetrics.cs`) считает по каждому `CommandType`:
+Метрики живут в корне Core (`src\RemoteControl.Core\Metrics`) и собраны на стандартном
+`System.Diagnostics.Metrics` — без сторонних пакетов, `Meter` входит в состав рантайма.
 
-| Счётчик | Что значит |
-|---|---|
-| `SentCommands` / `SentBytes` | отправлено этой стороной (данные без заголовка команды) |
-| `ReceivedCommands` / `ReceivedBytes` | пришло по проводу — считается транспортом, до всяких правил |
-| `DroppedCommands` | отброшено правилом сеанса (например, команда до входа) |
-| `FailedCommands` | не разобрано: битый заголовок, обрыв внутри команды |
-| `MaxBytes` | наибольший размер команды этого типа |
-| `LastSentUtc` / `LastReceivedUtc` | время последней команды |
+Один `Meter` с именем `RemoteControl`, инструменты по подсистемам:
 
-Отсюда «обработано» = `ReceivedCommands − DroppedCommands`: транспорт считает то, что дошло,
-а правило входа — то, что оно завернуло. Счётчики общие для транспорта и шлюза, поэтому по
-одному типу команды видна вся её судьба.
+| Инструмент | Тип | Теги | Что показывает |
+|---|---|---|---|
+| `remotecontrol.commands` | Counter | `command.type`, `flow` | сколько команд прошло |
+| `remotecontrol.command.bytes` | Counter | `command.type`, `flow` | объём данных команд (без заголовков) |
+| `remotecontrol.command.size` | Histogram | `command.type`, `flow` | распределение размеров команд |
+| `remotecontrol.connections.active` | UpDownCounter | — | сколько соединений открыто сейчас |
+| `remotecontrol.connections.closed` | Counter | `reason` (`normal`/`error`) | сколько закрылось и почему |
+| `remotecontrol.connection.duration` | Histogram | `reason` | сколько жило соединение, в секундах |
 
-Снимок — `Snapshot()` (по возрастанию типа) и `Describe()` (строки для журнала). Итоги
-пишутся в журнал при закрытии соединения, в том числе при закрытии с ошибкой: именно они
-отвечают на вопрос «почему сеанс был плохим» — что росло, что отбрасывалось, что не
-разбиралось.
+Тег `flow` — судьба команды: `sent`, `received`, `dropped` (отброшено правилом сеанса),
+`failed` (не разобрано). Отсюда «обработано» = `received − dropped`: транспорт считает то,
+что дошло по проводу, а правило входа — то, что оно завернуло.
+
+Значения видны любой внешней оснастке (dotnet-counters, OpenTelemetry, экспортёры) — нашему
+коду для этого ничего делать не нужно. Внутри процесса снимок для журнала и самотестов
+собирает `MetricsSnapshot` (слушатель `MeterListener`): `CommandSummary()` по типам,
+`Commands(...)`/`CommandBytes(...)` с фильтром по типу и судьбе, `Describe()` строками для
+журнала.
+
+Метрики считаются **на процесс**: у клиента и у сервера они раздельные, а в самотесте обе
+стороны живут в одном процессе, поэтому их измерения складываются (в тестах это учтено).
 
 ### 12.2. Что добавить дальше
 

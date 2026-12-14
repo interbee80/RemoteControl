@@ -1,13 +1,14 @@
+using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Interfaces;
 
-namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
+namespace RemoteControl.Core.Protocol.V2.Extensions;
 
 /// <summary>
 /// Отправка команд, которые сами сообщают свой тип и сами собирают данные.
 /// </summary>
 /// <remarks>
 /// Отдельный слой нужен, чтобы вызывающему коду не приходилось писать
-/// <c>Send(command.CommandType, command.GenerateData())</c> и чтобы правило входа
+/// <c>Send(command.CommandType, command.GenerateData())</c> и чтобы правила сеанса
 /// по-прежнему проверялось в одном месте — внутри реализации
 /// <see cref="IProtocol"/>.
 /// </remarks>
