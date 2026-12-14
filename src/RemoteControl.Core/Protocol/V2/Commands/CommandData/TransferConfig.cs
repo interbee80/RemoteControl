@@ -475,11 +475,3 @@ public sealed class TransferConfig
         return parts.Count == 0 ? "настройка не задана" : string.Join(", ", parts);
     }
 }
-
-/// <summary>Поле настройки, которое сервер не принял как есть.</summary>
-/// <param name="Field">Идентификатор поля.</param>
-/// <param name="Reason">Почему значение не применено (или применено не как прислано).</param>
-public readonly record struct ConfigRejection(TransferConfigField Field, ConfigRejectReason Reason)
-{
-    public override string ToString() => $"{Field}: {Reason}";
-}

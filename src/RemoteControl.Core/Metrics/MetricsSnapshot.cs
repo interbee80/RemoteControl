@@ -21,7 +21,7 @@ namespace RemoteControl.Core.Metrics;
 public sealed class MetricsSnapshot : IDisposable
 {
     private readonly MeterListener _listener;
-    private readonly ConcurrentDictionary<MeasurementKey, Accumulator> _aggregates = new();
+    private readonly ConcurrentDictionary<MetricsMeasurementKey, MetricsAccumulator> _aggregates = new();
     private int _disposed;
 
     private MetricsSnapshot(string meterName)
@@ -76,7 +76,7 @@ public sealed class MetricsSnapshot : IDisposable
     /// <summary>Снимок по типам команд: отправлено, принято, отброшено и не разобрано.</summary>
     public IReadOnlyList<CommandTypeMetrics> CommandSummary()
     {
-        var byType = new Dictionary<CommandType, Accumulators>();
+        var byType = new Dictionary<CommandType, CommandTypeAccumulators>();
 
         foreach (var (key, accumulator) in _aggregates)
         {
@@ -90,7 +90,7 @@ public sealed class MetricsSnapshot : IDisposable
 
             if (!byType.TryGetValue(type, out var target))
             {
-                target = new Accumulators();
+                target = new CommandTypeAccumulators();
                 byType[type] = target;
             }
 
@@ -252,8 +252,8 @@ public sealed class MetricsSnapshot : IDisposable
     private void Add<T>(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags, T measurement)
         where T : struct
     {
-        var key = new MeasurementKey(instrument.Name, NormalizeTags(tags));
-        var accumulator = _aggregates.GetOrAdd(key, static _ => new Accumulator());
+        var key = new MetricsMeasurementKey(instrument.Name, NormalizeTags(tags));
+        var accumulator = _aggregates.GetOrAdd(key, static _ => new MetricsAccumulator());
 
         var value = measurement switch
         {
@@ -299,21 +299,5 @@ public sealed class MetricsSnapshot : IDisposable
         _listener.Dispose();
     }
 
-    private readonly record struct MeasurementKey(string Instrument, string Tags);
-
-    private sealed class Accumulator
-    {
-        public long Count;
-        public double Sum;
-        public int Max;
-        public DateTime LastUtc;
-    }
-
-    private sealed class Accumulators
-    {
-        public readonly long[] Commands = new long[4];
-        public readonly long[] Bytes = new long[4];
-        public readonly DateTime?[] LastUtc = new DateTime?[4];
-        public int MaxBytes;
-    }
 }
+
