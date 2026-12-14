@@ -5,7 +5,7 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
 /// <summary>
 /// Данные результата входа (<see cref="Enums.CommandType.LoginResult"/>):
-/// <c>[u8 статус][u32 длина текста][UTF-8 текст]</c>; текст может быть пустым.
+/// <c>[u16 статус][u32 длина текста][UTF-8 текст]</c>; текст может быть пустым.
 /// </summary>
 public sealed class LoginResultCommand : BaseCommandData
 {

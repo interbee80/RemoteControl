@@ -9,7 +9,7 @@ namespace RemoteControl.Core.Protocol.V2.Enums;
 /// приходит вместе с видом. Любое неизвестное значение этого перечисления клиент трактует
 /// так же — как <see cref="None"/>, а не как ошибку: набор видов может расшириться.
 /// </remarks>
-public enum CursorType : byte
+public enum CursorType : ushort
 {
     /// <summary>Вид не опознан — рисуем по присланному изображению.</summary>
     None = 0,

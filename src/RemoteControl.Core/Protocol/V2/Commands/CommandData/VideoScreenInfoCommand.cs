@@ -5,7 +5,7 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
 /// <summary>
 /// Геометрия потока видео (<see cref="Enums.CommandType.VideoScreenInfo"/>, сервер → клиент).
-/// Данные: <c>[u16 geometryId][u8 monitorIndex][u8 desktopKind]
+/// Данные: <c>[u16 geometryId][u8 monitorIndex][u16 desktopKind]
 /// [u32 sourceX][u32 sourceY][u32 sourceWidth][u32 sourceHeight]
 /// [u32 imageWidth][u32 imageHeight][f64 scale][u32 flags][строка desktopName]</c>.
 /// </summary>

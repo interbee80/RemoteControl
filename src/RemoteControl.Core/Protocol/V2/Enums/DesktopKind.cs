@@ -1,7 +1,7 @@
 namespace RemoteControl.Core.Protocol.V2.Enums;
 
 /// <summary>Какой рабочий стол Windows сейчас захватывается.</summary>
-public enum DesktopKind : byte
+public enum DesktopKind : ushort
 {
     /// <summary>Обычный рабочий стол вошедшего пользователя.</summary>
     Default = 0,

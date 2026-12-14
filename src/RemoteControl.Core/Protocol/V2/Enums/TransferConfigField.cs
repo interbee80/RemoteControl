@@ -10,7 +10,7 @@ namespace RemoteControl.Core.Protocol.V2.Enums;
 /// Менять значение существующего идентификатора нельзя — это означало бы другую настройку
 /// под тем же номером.
 /// </remarks>
-public enum TransferConfigField : byte
+public enum TransferConfigField : ushort
 {
     Unknown = 0,
 

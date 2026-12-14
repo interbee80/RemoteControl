@@ -5,7 +5,7 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
 /// <summary>
 /// Вид курсора (<see cref="Enums.CommandType.VideoCursorShape"/>, сервер → клиент).
-/// Данные: <c>[u8 cursorType][u8 flags][u16 hotspotX][u16 hotspotY][u32 длина][PNG]</c>.
+/// Данные: <c>[u16 cursorType][u8 flags][u16 hotspotX][u16 hotspotY][u32 длина][PNG]</c>.
 /// </summary>
 /// <remarks>
 /// Вид и координаты — разные команды и не смешиваются: здесь только форма, координаты

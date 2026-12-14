@@ -52,7 +52,10 @@ internal static class CommandFieldCodec
                 return;
 
             case Enum asEnum:
-                WriteEnum(writer, property, command, asEnum);
+                // Перечисление на проводе всегда u16: набор в 65 535 значений достаточен,
+                // поэтому «перебор» byte не потребует ни новой версии протокола, ни разбора
+                // основания перечисления.
+                writer.WriteUInt16(Convert.ToUInt16(asEnum, System.Globalization.CultureInfo.InvariantCulture));
                 return;
 
             case null:
@@ -201,80 +204,18 @@ internal static class CommandFieldCodec
         }
     }
 
-    private static void WriteEnum(CommandWriter writer, PropertyInfo property, BaseCommandData command,
-        Enum value)
-    {
-        var underlying = Enum.GetUnderlyingType(value.GetType());
-        switch (Type.GetTypeCode(underlying))
-        {
-            case TypeCode.Byte:
-                writer.WriteByte(Convert.ToByte(value, System.Globalization.CultureInfo.InvariantCulture));
-                return;
-
-            case TypeCode.UInt16:
-                writer.WriteUInt16(Convert.ToUInt16(value, System.Globalization.CultureInfo.InvariantCulture));
-                return;
-
-            case TypeCode.UInt32:
-            case TypeCode.Int32:
-                writer.WriteUInt32(Convert.ToUInt32(value, System.Globalization.CultureInfo.InvariantCulture));
-                return;
-
-            default:
-                throw new NotSupportedException(
-                    $"{command.GetType().Name}.{property.Name}: основание {underlying.Name} у перечисления не передаётся.");
-        }
-    }
-
     private static bool TryReadEnum(ref CommandReader reader, Type type, string name, out object? value,
         out string? error)
     {
         value = null;
         error = null;
 
-        var underlying = Enum.GetUnderlyingType(type);
-        switch (Type.GetTypeCode(underlying))
+        if (!reader.TryReadUInt16(out var raw))
         {
-            case TypeCode.Byte:
-            {
-                if (!reader.TryReadByte(out var raw))
-                {
-                    error = $"{name}: данных не хватило";
-                    return false;
-                }
-
-                value = Enum.ToObject(type, raw);
-                return true;
-            }
-
-            case TypeCode.UInt16:
-            {
-                if (!reader.TryReadUInt16(out var raw))
-                {
-                    error = $"{name}: данных не хватило";
-                    return false;
-                }
-
-                value = Enum.ToObject(type, raw);
-                return true;
-            }
-
-            case TypeCode.UInt32:
-            case TypeCode.Int32:
-            {
-                if (!reader.TryReadUInt32(out var raw))
-                {
-                    error = $"{name}: данных не хватило";
-                    return false;
-                }
-
-                value = Enum.ToObject(type, raw);
-                return true;
-            }
-
-            default:
-                error = $"{name}: перечисление с основанием {underlying.Name} не поддерживается";
-                return false;
+            error = $"{name}: данных не хватило";
+            return false;
         }
-    }
-}
+
+        value = Enum.ToObject(type, raw);
+        return true;
+    }}

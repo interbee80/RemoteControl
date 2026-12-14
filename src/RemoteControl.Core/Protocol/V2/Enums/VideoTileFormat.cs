@@ -1,7 +1,7 @@
 namespace RemoteControl.Core.Protocol.V2.Enums;
 
 /// <summary>Формат данных тайла видео.</summary>
-public enum VideoTileFormat : byte
+public enum VideoTileFormat : ushort
 {
     /// <summary>Не определён — тайл отбрасывается.</summary>
     Unknown = 0,

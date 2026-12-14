@@ -1515,10 +1515,10 @@ public static class SelfTest
         // 3. Неизвестное поле (клиент новее сервера) пропускается, известное рядом применяется.
         var writer = new CommandWriter();
         writer.WriteByte(2);
-        writer.WriteByte(200);
+        writer.WriteUInt16(200);
         writer.WriteByte(1);
         writer.WriteBytesRaw([7]);
-        writer.WriteByte((byte)TransferConfigField.FrameRate);
+        writer.WriteUInt16((ushort)TransferConfigField.FrameRate);
         writer.WriteByte(1);
         writer.WriteBytesRaw([25]);
 
@@ -1533,7 +1533,7 @@ public static class SelfTest
         // 4. Значение неподходящей длины для известного поля — пропуск, а не поломка разбора.
         var badWriter = new CommandWriter();
         badWriter.WriteByte(1);
-        badWriter.WriteByte((byte)TransferConfigField.FrameRate);
+        badWriter.WriteUInt16((ushort)TransferConfigField.FrameRate);
         badWriter.WriteByte(2);
         badWriter.WriteBytesRaw([25, 0]);
         ignored.Clear();
@@ -1646,7 +1646,7 @@ public static class SelfTest
         // 6. Вид курсора: стандартный приходит без картинки, нестандартный — только с ней.
         var arrow = new VideoCursorShapeCommand(CursorType.Arrow);
         Assert(arrow.CommandType == CommandType.VideoCursorShape, "вид курсора назвал не тот тип команды");
-        Assert(arrow.GenerateData().Length == 10, "стандартный вид курсора пришёл с лишними данными");
+        Assert(arrow.GenerateData().Length == 11, "стандартный вид курсора пришёл с лишними данными");
         Assert(BaseCommandData.TryDecode<VideoCursorShapeCommand>(arrow.GenerateData(), out var arrowDecoded, out var arrowError),
             $"стандартный вид курсора не разобран: {arrowError}");
         Assert(arrowDecoded!.CursorType == CursorType.Arrow && arrowDecoded.IsStandard &&
@@ -1665,7 +1665,7 @@ public static class SelfTest
             "нестандартный вид курсора без изображения");
 
         var header = new CommandWriter();
-        header.WriteByte((byte)CursorType.None);
+        header.WriteUInt16((ushort)CursorType.None);
         header.WriteByte(0);
         header.WriteUInt16(0);
         header.WriteUInt16(0);

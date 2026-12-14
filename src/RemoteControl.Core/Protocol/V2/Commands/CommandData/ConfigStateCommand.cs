@@ -4,8 +4,8 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
 /// <summary>
 /// Действующая настройка передачи данных (<see cref="Enums.CommandType.ConfigState"/>,
-/// сервер → клиент). Данные: <c>[u8 число полей][идентификатор, длина, значение]…
-/// [u8 число отказов][идентификатор, причина]…</c>.
+/// сервер → клиент). Данные: <c>[u8 число полей]{[u16 идентификатор][u8 длина][значение]}…
+/// [u8 число отказов]{[u16 идентификатор][u16 причина]}…</c>.
 /// </summary>
 /// <remarks>
 /// Одна команда служит и ответом на <see cref="ConfigSetCommand"/>, и сообщением о том, что
@@ -43,8 +43,8 @@ public sealed class ConfigStateCommand : BaseCommandData
         writer.WriteByte((byte)count);
         for (var i = 0; i < count; i++)
         {
-            writer.WriteByte((byte)Rejected[i].Field);
-            writer.WriteByte((byte)Rejected[i].Reason);
+            writer.WriteUInt16((ushort)Rejected[i].Field);
+            writer.WriteUInt16((ushort)Rejected[i].Reason);
         }
 
         return writer.ToArray();
@@ -73,7 +73,7 @@ public sealed class ConfigStateCommand : BaseCommandData
         var rejected = new List<ConfigRejection>(rejectedCount);
         for (var i = 0; i < rejectedCount; i++)
         {
-            if (!reader.TryReadByte(out var rawField) || !reader.TryReadByte(out var rawReason))
+            if (!reader.TryReadUInt16(out var rawField) || !reader.TryReadUInt16(out var rawReason))
             {
                 error = "список отказов обрезан";
                 return false;

@@ -4,7 +4,7 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
 /// <summary>
 /// Данные команды входа (<see cref="Enums.CommandType.LoginRequest"/>):
-/// <c>[u8 тип входа][данные входа]</c>, где состав данных определяется типом входа.
+/// <c>[u16 тип входа][данные входа]</c>, где состав данных определяется типом входа.
 /// </summary>
 /// <remarks>
 /// Три конструктора — три способа входа:
@@ -91,7 +91,7 @@ public sealed class LoginCommand : BaseCommandData
     public override byte[] GenerateData()
     {
         var writer = new CommandWriter();
-        writer.WriteByte((byte)LoginType);
+        writer.WriteUInt16((ushort)LoginType);
 
         switch (LoginType)
         {
@@ -126,7 +126,7 @@ public sealed class LoginCommand : BaseCommandData
         error = null;
 
         var reader = new CommandReader(data);
-        if (!reader.TryReadByte(out var rawType))
+        if (!reader.TryReadUInt16(out var rawType))
         {
             error = "данные команды входа пусты";
             return false;

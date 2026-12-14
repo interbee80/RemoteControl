@@ -4,7 +4,7 @@ namespace RemoteControl.Core.Protocol.V2.Enums;
 /// Итог входа. Коды совпадают по смыслу с причиной отказа сервера: клиент по ним решает,
 /// повторять попытку (неверные данные) или прекращать (запрещено, перебор, ограничения).
 /// </summary>
-public enum LoginStatus : byte
+public enum LoginStatus : ushort
 {
     /// <summary>Вход выполнен, сеанс открыт.</summary>
     Ok = 0,

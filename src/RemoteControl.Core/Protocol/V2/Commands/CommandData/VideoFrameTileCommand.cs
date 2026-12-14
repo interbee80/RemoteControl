@@ -7,8 +7,7 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 /// Заголовок — 32 байта, затем данные изображения:
 /// <code>
 ///  0  u32 frameId
-///  4  u8  format      VideoTileFormat
-///  5  u8  flags       резерв
+///  4  u16 format      VideoTileFormat (перечисления на проводе — u16)
 ///  6  u16 geometryId
 ///  8  u32 x
 /// 12  u32 y
@@ -100,8 +99,7 @@ public sealed class VideoFrameTileCommand : BaseCommandData
         var data = new byte[HeaderBytes + ImageData.Length];
         var header = data.AsSpan(0, HeaderBytes);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)FrameId);
-        header[4] = (byte)Format;
-        header[5] = 0; // резерв под флаги тайла
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header[4..], (ushort)Format);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header[6..], (ushort)GeometryId);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header[8..], (uint)X);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header[12..], (uint)Y);
@@ -126,7 +124,7 @@ public sealed class VideoFrameTileCommand : BaseCommandData
 
         var header = data[..HeaderBytes];
         var frameId = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header);
-        var format = (VideoTileFormat)header[4];
+        var format = (VideoTileFormat)System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(header[4..]);
         var geometryId = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(header[6..]);
         var x = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
         var y = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);

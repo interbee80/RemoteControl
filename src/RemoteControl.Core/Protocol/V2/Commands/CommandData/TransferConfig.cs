@@ -261,7 +261,7 @@ public sealed class TransferConfig
 
         foreach (var (field, bytes) in Fields())
         {
-            buffer.WriteByte((byte)field);
+            buffer.WriteUInt16((ushort)field);
             buffer.WriteByte((byte)bytes.Length);
             buffer.WriteBytesRaw(bytes);
             count++;
@@ -288,7 +288,7 @@ public sealed class TransferConfig
 
         for (var i = 0; i < count; i++)
         {
-            if (!reader.TryReadByte(out var rawField) || !reader.TryReadByte(out var length) ||
+            if (!reader.TryReadUInt16(out var rawField) || !reader.TryReadByte(out var length) ||
                 !reader.TryReadRaw(length, out var value))
             {
                 return false;

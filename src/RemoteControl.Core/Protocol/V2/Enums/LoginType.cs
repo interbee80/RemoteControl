@@ -4,7 +4,7 @@ namespace RemoteControl.Core.Protocol.V2.Enums;
 /// Способ входа. Три варианта, ни один не требует сертификатов и выдачи чего-либо
 /// через УЦ — как и в v1, меняется только транспорт, а не политика.
 /// </summary>
-public enum LoginType : byte
+public enum LoginType : ushort
 {
     Unknown = 0,
 
