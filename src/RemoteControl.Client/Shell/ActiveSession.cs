@@ -1,0 +1,181 @@
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using RemoteControl.Client.V2;
+using RemoteControl.Client.ViewModels;
+using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Protocol.V2.Commands.CommandData;
+
+namespace RemoteControl.Client.Shell;
+
+/// <summary>
+/// Активное подключение: сеанс v2, картинка экрана и состояние. Одна вкладка в области
+/// текущих подключений.
+/// </summary>
+/// <remarks>
+/// Перерисовка идёт по таймеру и только при смене версии кадра у приёмника: лишних копий
+/// буфера в секунду не делается. Экран — только просмотр: ввода в этой версии нет.
+/// </remarks>
+public sealed class ActiveSession : ViewModelBase, IAsyncDisposable
+{
+    private readonly DispatcherTimer _timer;
+
+    private V2ViewSession? _session;
+    private WriteableBitmap? _bitmap;
+    private long _shownVersion = -1;
+    private int _framesShown;
+    private string _status = "Подключение…";
+    private ImageSource? _image;
+    private bool _isConnected;
+
+    public ActiveSession(string host, int port, string title)
+    {
+        Host = host;
+        Port = port;
+        Title = title;
+
+        _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(40) };
+        _timer.Tick += (_, _) => Render();
+        _timer.Start();
+    }
+
+    /// <summary>Имя вкладки.</summary>
+    public string Title { get; }
+
+    public string Host { get; }
+
+    public int Port { get; }
+
+    /// <summary>Строка состояния: разрешение, кадры, отброшенные тайлы.</summary>
+    public string Status
+    {
+        get => _status;
+        private set => SetProperty(ref _status, value);
+    }
+
+    /// <summary>Картинка экрана.</summary>
+    public ImageSource? Image
+    {
+        get => _image;
+        private set => SetProperty(ref _image, value);
+    }
+
+    /// <summary>Сеанс установлен.</summary>
+    public bool IsConnected
+    {
+        get => _isConnected;
+        private set => SetProperty(ref _isConnected, value);
+    }
+
+    /// <summary>Подключается и начинает показ экрана.</summary>
+    public async Task ConnectAsync(string password)
+    {
+        var (session, error) = await V2ViewSession.ConnectAsync(Host, Port, password, CancellationToken.None);
+        if (session is null)
+        {
+            Status = $"Не подключено: {error}";
+            Log.Warn($"Подключение {Host}:{Port}: {error}", nameof(ActiveSession));
+            return;
+        }
+
+        _session = session;
+        session.ScreenChanged += OnScreenChanged;
+        session.Closed += OnClosed;
+        IsConnected = true;
+        Status = "Ожидание кадров…";
+        Log.Info($"Подключено к {Host}:{Port}", nameof(ActiveSession));
+    }
+
+    private void OnScreenChanged(VideoScreenInfoCommand screen)
+    {
+        var window = System.Windows.Application.Current?.Dispatcher;
+        if (window is null)
+        {
+            return;
+        }
+
+        window.BeginInvoke(() =>
+        {
+            _bitmap = new WriteableBitmap(screen.ImageWidth, screen.ImageHeight, 96, 96, PixelFormats.Bgra32, null);
+            Image = _bitmap;
+            _shownVersion = -1;
+            Status = $"Экран {screen.SourceWidth}×{screen.SourceHeight} → " +
+                     $"{screen.ImageWidth}×{screen.ImageHeight}, «{screen.DesktopName}»";
+        });
+    }
+
+    private void OnClosed(string reason)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        dispatcher?.BeginInvoke(() =>
+        {
+            IsConnected = false;
+            Status = $"Сеанс завершён: {reason}";
+        });
+    }
+
+    private void Render()
+    {
+        try
+        {
+            RenderCore();
+        }
+        catch (Exception ex)
+        {
+            _timer.Stop();
+            Status = $"Отрисовка остановлена: {ex.GetType().Name}: {ex.Message}";
+            Log.Warn($"Отрисовка кадра: {ex.Message}", nameof(ActiveSession));
+        }
+    }
+
+    private void RenderCore()
+    {
+        var session = _session;
+        var bitmap = _bitmap;
+        if (session is null || bitmap is null)
+        {
+            return;
+        }
+
+        var receiver = session.Receiver;
+        if (receiver.Version == _shownVersion || receiver.Width == 0 || receiver.Height == 0)
+        {
+            return;
+        }
+
+        var buffer = receiver.RawBuffer;
+        if (buffer.Length < receiver.Stride * receiver.Height ||
+            bitmap.PixelWidth != receiver.Width || bitmap.PixelHeight != receiver.Height)
+        {
+            _shownVersion = -1;
+            return;
+        }
+
+        bitmap.WritePixels(new System.Windows.Int32Rect(0, 0, receiver.Width, receiver.Height), buffer,
+            receiver.Stride, 0);
+        _shownVersion = receiver.Version;
+        _framesShown++;
+
+        if (_framesShown % 30 == 0)
+        {
+            Status = $"Кадров {_framesShown}, тайлов применено {receiver.TilesApplied}, " +
+                     $"отброшено {receiver.TilesDropped}";
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _timer.Stop();
+        if (_session is null)
+        {
+            return;
+        }
+
+        var session = _session;
+        _session = null;
+        session.ScreenChanged -= OnScreenChanged;
+        session.Closed -= OnClosed;
+        await session.DisposeAsync();
+        IsConnected = false;
+    }
+}

@@ -1,0 +1,92 @@
+<Window x:Class="RemoteControl.Client.Shell.ShellWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="RemoteControl" Height="720" Width="1180"
+        Background="{StaticResource WindowBrush}"
+        WindowStartupLocation="CenterScreen">
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="320" MinWidth="240"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- ================= Область списка подключений ================= -->
+        <Border Grid.Column="0" Style="{StaticResource SidebarBorder}">
+            <DockPanel Style="{StaticResource SidebarInner}">
+
+                <TextBlock DockPanel.Dock="Top" Text="Подключения" Style="{StaticResource SectionHeader}"/>
+
+                <!-- Нижняя часть: параметры нового подключения и пароль -->
+                <StackPanel DockPanel.Dock="Bottom" Style="{StaticResource SidebarSection}">
+                    <TextBlock Text="Новое подключение" Style="{StaticResource SectionHeader}"/>
+                    <TextBlock Text="Имя" Style="{StaticResource FieldLabel}"/>
+                    <TextBox Text="{Binding NewName, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource FieldBox}"/>
+                    <TextBlock Text="Адрес" Style="{StaticResource FieldLabel}"/>
+                    <TextBox Text="{Binding NewHost, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource FieldBox}"/>
+                    <TextBlock Text="Порт" Style="{StaticResource FieldLabel}"/>
+                    <TextBox Text="{Binding NewPort, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource FieldBox}"/>
+                    <Button Content="Добавить в список" Command="{Binding AddCommand}"
+                            Style="{StaticResource SidebarButton}"/>
+                    <Button Content="Удалить из списка" Command="{Binding RemoveCommand}"
+                            Style="{StaticResource SidebarButton}"/>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Bottom" Style="{StaticResource SidebarSection}">
+                    <TextBlock Text="Вход" Style="{StaticResource SectionHeader}"/>
+                    <TextBlock Text="Пароль сервера" Style="{StaticResource FieldLabel}"/>
+                    <PasswordBox x:Name="PasswordInput" Style="{StaticResource PasswordField}"
+                                 PasswordChanged="OnPasswordChanged"/>
+                    <Button Content="Подключиться" Command="{Binding ConnectCommand}"
+                            Style="{StaticResource SidebarButton}"/>
+                </StackPanel>
+
+                <ListBox ItemsSource="{Binding Connections}"
+                         SelectedItem="{Binding SelectedConnection}"
+                         Style="{StaticResource ListPanel}"
+                         ItemContainerStyle="{StaticResource SavedConnectionRow}"
+                         MouseDoubleClick="OnConnectionDoubleClick"
+                         KeyDown="OnConnectionKeyDown">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis"/>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <!-- ================= Область текущих подключений ================= -->
+        <DockPanel Grid.Column="1">
+
+            <Border DockPanel.Dock="Bottom" Style="{StaticResource ScreenStatusBar}">
+                <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}"/>
+            </Border>
+
+            <TabControl ItemsSource="{Binding Sessions}"
+                        SelectedItem="{Binding ActiveSession}"
+                        Style="{StaticResource SessionsTabs}">
+                <TabControl.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                    </DataTemplate>
+                </TabControl.ItemTemplate>
+                <TabControl.ContentTemplate>
+                    <DataTemplate>
+                        <DockPanel>
+                            <Border DockPanel.Dock="Bottom" Style="{StaticResource ScreenStatusBar}">
+                                <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}"/>
+                            </Border>
+                            <Border Style="{StaticResource ScreenHost}">
+                                <Image Source="{Binding Image}" Style="{StaticResource ScreenImage}"/>
+                            </Border>
+                        </DockPanel>
+                    </DataTemplate>
+                </TabControl.ContentTemplate>
+            </TabControl>
+        </DockPanel>
+    </Grid>
+</Window>

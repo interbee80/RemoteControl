@@ -32,10 +32,20 @@ public partial class App : Application
         if (!classic)
         {
             ShutdownMode = ShutdownMode.OnMainWindowClose;
-            V2.V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword);
-            var view = V2.V2ViewWindow.Create(viewHost, viewPort, viewPassword);
-            MainWindow = view;
-            view.Show();
+
+            // Быстрый просмотр конкретного сервера аргументами — отдельное окно без списка.
+            if (V2.V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword))
+            {
+                var quick = V2.V2ViewWindow.Create(viewHost, viewPort, viewPassword);
+                MainWindow = quick;
+                quick.Show();
+                return;
+            }
+
+            // Обычный запуск: оболочка со списком подключений и вкладками текущих.
+            var shell = new Shell.ShellWindow();
+            MainWindow = shell;
+            shell.Show();
             return;
         }
 
