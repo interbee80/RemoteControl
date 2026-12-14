@@ -39,6 +39,7 @@ public static class SelfTest
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
             ("Пакет обновления: сборка, манифест, контрольные суммы", TestUpdatePackage),
             ("Перехват клавиш: подавление только по правилам и без потери клавиатуры", TestKeyboardSuppression),
+            ("Кадрирование канала: приём и отправка одновременно, под нагрузкой", TestChannelFraming),
         };
 
         foreach (var (name, body) in checks)
@@ -795,6 +796,164 @@ public static class SelfTest
         return true;
     }
 
+    /// <summary>
+    /// Кадрирование канала под нагрузкой: одновременные приём и отправка не должны
+    /// портить кадры. Здесь была серьёзная ошибка — заголовок отправки и заголовок приёма
+    /// жили в одном массиве, и канал рассыпался под нагрузкой: в журналах это выглядело
+    /// как «Неподдерживаемая версия протокола: 54» и остановка картинки.
+    /// </summary>
+    private static bool TestChannelFraming()
+    {
+        const int frames = 200;
+        var payload = new byte[512];
+        for (var i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)(i % 251);
+        }
+
+        var leftPipe = new MemoryPipe();
+        var rightPipe = new MemoryPipe { Peer = leftPipe };
+        leftPipe.Peer = rightPipe;
+
+        var left = new Core.Protocol.MessageChannel(leftPipe);
+        var right = new Core.Protocol.MessageChannel(rightPipe);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var failures = new List<string>();
+
+        Task RunSide(Core.Protocol.MessageChannel sender, Core.Protocol.MessageChannel receiver, string name)
+            => Task.Run(async () =>
+            {
+                var received = 0;
+                var reader = Task.Run(async () =>
+                {
+                    while (received < frames)
+                    {
+                        var message = await receiver.ReceiveAsync(cts.Token);
+                        if (message is null)
+                        {
+                            failures.Add(name + ": канал закрыт");
+                            return;
+                        }
+
+                        if (message.Type != MessageType.Ping)
+                        {
+                            failures.Add(name + ": вместо кадра пришло " + message.Type);
+                            return;
+                        }
+
+                        if (!message.Payload.AsSpan().SequenceEqual(payload))
+                        {
+                            failures.Add(name + ": содержимое кадра повреждено");
+                            return;
+                        }
+
+                        received++;
+                    }
+                });
+
+                for (var i = 0; i < frames; i++)
+                {
+                    await sender.SendAsync(MessageType.Ping, payload, FrameFlags.None, cts.Token);
+                    await Task.Yield();
+                }
+
+                await reader;
+            });
+
+        var both = Task.WhenAll(RunSide(left, right, "левая сторона"), RunSide(right, left, "правая сторона"));
+        if (!both.Wait(TimeSpan.FromSeconds(40)))
+        {
+            Assert(false, "кадрирование под нагрузкой не завершилось за 40 с");
+        }
+
+        if (failures.Count > 0)
+        {
+            Assert(false, "кадры повреждены: " + string.Join("; ", failures.Take(3)));
+        }
+
+        left.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        right.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        return true;
+    }
+
+    /// <summary>Полнодуплексный поток в памяти: что пишет одна сторона, читает другая.
+    /// Отдаёт по одному байту — так заголовок кадра читается несколькими чтениями,
+    /// как в реальном сокете, и гонка вокруг общего буфера проявляется надёжно.</summary>
+    private sealed class MemoryPipe : System.IO.Stream
+    {
+        public MemoryPipe Peer { get; set; } = null!;
+
+        private readonly System.Collections.Concurrent.BlockingCollection<byte[]> _chunks = new();
+        private byte[] _current = [];
+        private int _offset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, System.IO.SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+            => Peer._chunks.Add(buffer.AsSpan(offset, count).ToArray());
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Peer._chunks.Add(buffer.ToArray());
+            return ValueTask.CompletedTask;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_offset >= _current.Length)
+            {
+                if (!Peer._chunks.TryTake(out var chunk, Timeout.Infinite))
+                {
+                    return 0;
+                }
+
+                _current = chunk;
+                _offset = 0;
+            }
+
+            var take = Math.Min(1, Math.Min(count, _current.Length - _offset));
+            Array.Copy(_current, _offset, buffer, offset, take);
+            _offset += take;
+            return take;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            // Копия нужна только как приёмник для Read(byte[], …); результат обязан попасть
+            // в исходный buffer, иначе данные теряются и приёмник видит нули.
+            var temp = new byte[buffer.Length];
+            var read = Read(temp, 0, buffer.Length);
+            temp.AsSpan(0, read).CopyTo(buffer.Span);
+            return new ValueTask<int>(read);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _chunks.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
     private static void Assert(bool condition, string message)
     {
         if (!condition)

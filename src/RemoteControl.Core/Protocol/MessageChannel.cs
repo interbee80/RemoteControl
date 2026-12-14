@@ -35,7 +35,15 @@ public sealed class MessageChannel
 
     private readonly Stream _stream;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
-    private readonly byte[] _header = new byte[HeaderSize];
+
+    // Заголовки отправки и приёма — РАЗНЫЕ буферы. Общий буфер ломал кадрирование:
+    // приём читает заголовок в несколько await-ов, а отправка (видео каждые десятки
+    // миллисекунд, плюс ввод) в это время перезаписывала тот же массив. Обе стороны
+    // начинали видеть мусор вместо кадра («Неподдерживаемая версия протокола: 54»,
+    // «'0xEB' is an invalid start of a value»), и канал рассыпался под нагрузкой.
+    private readonly byte[] _sendHeader = new byte[HeaderSize];
+    private readonly byte[] _receiveHeader = new byte[HeaderSize];
+
     private int _disposed;
 
     public MessageChannel(Stream stream)
@@ -57,15 +65,15 @@ public sealed class MessageChannel
                 $"Payload {payload.Length} байт превышает предел {MaxPayloadBytes}.");
         }
 
-        _header[0] = RcJson.ProtocolVersion;
-        _header[1] = (byte)flags;
-        BinaryPrimitives.WriteUInt16LittleEndian(_header.AsSpan(2), (ushort)type);
-        BinaryPrimitives.WriteInt32LittleEndian(_header.AsSpan(4), payload.Length);
+        _sendHeader[0] = RcJson.ProtocolVersion;
+        _sendHeader[1] = (byte)flags;
+        BinaryPrimitives.WriteUInt16LittleEndian(_sendHeader.AsSpan(2), (ushort)type);
+        BinaryPrimitives.WriteInt32LittleEndian(_sendHeader.AsSpan(4), payload.Length);
 
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await _stream.WriteAsync(_header, cancellationToken).ConfigureAwait(false);
+            await _stream.WriteAsync(_sendHeader, cancellationToken).ConfigureAwait(false);
             if (payload.Length > 0)
             {
                 await _stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
@@ -88,21 +96,21 @@ public sealed class MessageChannel
     /// <summary>Читает один кадр. Возвращает null при чистом закрытии потока.</summary>
     public async ValueTask<RcMessage?> ReceiveAsync(CancellationToken cancellationToken)
     {
-        var headerRead = await ReadExactlyOrEofAsync(_header, cancellationToken).ConfigureAwait(false);
+        var headerRead = await ReadExactlyOrEofAsync(_receiveHeader, cancellationToken).ConfigureAwait(false);
         if (!headerRead)
         {
             return null;
         }
 
-        var version = _header[0];
+        var version = _receiveHeader[0];
         if (version != RcJson.ProtocolVersion)
         {
             throw new RcProtocolException($"Неподдерживаемая версия протокола: {version}.");
         }
 
-        var flags = (FrameFlags)_header[1];
-        var type = (MessageType)BinaryPrimitives.ReadUInt16LittleEndian(_header.AsSpan(2));
-        var length = BinaryPrimitives.ReadInt32LittleEndian(_header.AsSpan(4));
+        var flags = (FrameFlags)_receiveHeader[1];
+        var type = (MessageType)BinaryPrimitives.ReadUInt16LittleEndian(_receiveHeader.AsSpan(2));
+        var length = BinaryPrimitives.ReadInt32LittleEndian(_receiveHeader.AsSpan(4));
 
         if (length < 0 || length > MaxPayloadBytes)
         {
