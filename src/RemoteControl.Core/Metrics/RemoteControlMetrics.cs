@@ -19,55 +19,36 @@ namespace RemoteControl.Core.Metrics;
 /// </remarks>
 public static class RemoteControlMetrics
 {
-    /// <summary>Имя Meter: по нему подключаются слушатели.</summary>
-    public const string MeterName = "RemoteControl";
-
-    /// <summary>Тег «тип команды».</summary>
-    public const string CommandTypeTag = "command.type";
-
-    /// <summary>Тег «судьба команды»: sent, received, dropped, failed.</summary>
-    public const string CommandFlowTag = "flow";
-
-    /// <summary>Тег «причина закрытия»: normal, error.</summary>
-    public const string CloseReasonTag = "reason";
-
-    public const string InstrumentCommands = "remotecontrol.commands";
-    public const string InstrumentCommandBytes = "remotecontrol.command.bytes";
-    public const string InstrumentCommandSize = "remotecontrol.command.size";
-    public const string InstrumentConnectionsActive = "remotecontrol.connections.active";
-    public const string InstrumentConnectionsClosed = "remotecontrol.connections.closed";
-    public const string InstrumentConnectionDuration = "remotecontrol.connection.duration";
-
     private static readonly string AssemblyVersion =
         typeof(RemoteControlMetrics).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
     private static readonly Dictionary<CommandType, string> CommandNames = BuildCommandNames();
 
-    private static readonly Meter SdkMeter = new(MeterName, AssemblyVersion);
+    private static readonly Meter SdkMeter = new(Constants.MeterName, AssemblyVersion);
 
     /// <summary>Сколько команд прошло — по типу и судьбе.</summary>
     public static readonly Counter<long> Commands = SdkMeter.CreateCounter<long>(
-        InstrumentCommands, "{command}", "Команды обмена по типу и судьбе");
+        Constants.InstrumentCommands, "{command}", "Команды обмена по типу и судьбе");
 
     /// <summary>Сколько байт данных команд прошло — по типу и судьбе (без заголовков).</summary>
     public static readonly Counter<long> CommandBytes = SdkMeter.CreateCounter<long>(
-        InstrumentCommandBytes, "By", "Данные команд без заголовков");
+        Constants.InstrumentCommandBytes, "By", "Данные команд без заголовков");
 
     /// <summary>Размер данных команды — распределение по типам.</summary>
     public static readonly Histogram<int> CommandSize = SdkMeter.CreateHistogram<int>(
-        InstrumentCommandSize, "By", "Размер данных команды");
+        Constants.InstrumentCommandSize, "By", "Размер данных команды");
 
     /// <summary>Сколько соединений открыто прямо сейчас.</summary>
     public static readonly UpDownCounter<long> ConnectionsActive = SdkMeter.CreateUpDownCounter<long>(
-        InstrumentConnectionsActive, "{connection}", "Активные соединения");
+        Constants.InstrumentConnectionsActive, "{connection}", "Активные соединения");
 
     /// <summary>Сколько соединений закрылось — по причине.</summary>
     public static readonly Counter<long> ConnectionsClosed = SdkMeter.CreateCounter<long>(
-        InstrumentConnectionsClosed, "{connection}", "Закрытые соединения");
+        Constants.InstrumentConnectionsClosed, "{connection}", "Закрытые соединения");
 
     /// <summary>Сколько жило соединение, в секундах.</summary>
     public static readonly Histogram<double> ConnectionDuration = SdkMeter.CreateHistogram<double>(
-        InstrumentConnectionDuration, "s", "Время жизни соединения");
+        Constants.InstrumentConnectionDuration, "s", "Время жизни соединения");
 
     /// <summary>Meter приложения — для слушателей, которым нужен сам Meter.</summary>
     public static Meter Meter => SdkMeter;
@@ -83,8 +64,8 @@ public static class RemoteControlMetrics
         var size = Math.Max(0, bytes);
         var tags = new TagList
         {
-            { CommandTypeTag, CommandName(type) },
-            { CommandFlowTag, FlowName(flow) },
+            { Constants.CommandTypeTag, CommandName(type) },
+            { Constants.CommandFlowTag, FlowName(flow) },
         };
 
         Commands.Add(1, tags);
@@ -100,7 +81,7 @@ public static class RemoteControlMetrics
     {
         ConnectionsActive.Add(-1);
 
-        var reason = new KeyValuePair<string, object?>(CloseReasonTag, withError ? "error" : "normal");
+        var reason = new KeyValuePair<string, object?>(Constants.CloseReasonTag, withError ? "error" : "normal");
         ConnectionsClosed.Add(1, reason);
         ConnectionDuration.Record(Math.Max(0, seconds), reason);
     }

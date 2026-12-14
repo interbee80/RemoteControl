@@ -1456,18 +1456,18 @@ public static class SelfTest
         }
 
         var described = snapshot.Describe();
-        Assert(described.Contains(RemoteControlMetrics.InstrumentCommands, StringComparison.Ordinal) &&
+        Assert(described.Contains(Constants.InstrumentCommands, StringComparison.Ordinal) &&
                described.Contains("LoginRequest", StringComparison.Ordinal),
             "в описании для журнала нет инструмента или типа команды");
 
         // Соединения: открыто/закрыто — стандартный счётчик вверх/вниз.
         RemoteControlMetrics.RecordConnectionOpened();
-        Assert(snapshot.Total(RemoteControlMetrics.InstrumentConnectionsActive) == 1,
+        Assert(snapshot.Total(Constants.InstrumentConnectionsActive) == 1,
             "активное соединение не посчитано");
         RemoteControlMetrics.RecordConnectionClosed(withError: false, seconds: 1.5);
-        Assert(snapshot.Total(RemoteControlMetrics.InstrumentConnectionsActive) == 0,
+        Assert(snapshot.Total(Constants.InstrumentConnectionsActive) == 0,
             "закрытое соединение не снято со счётчика");
-        Assert(snapshot.Total(RemoteControlMetrics.InstrumentConnectionsClosed) == 1,
+        Assert(snapshot.Total(Constants.InstrumentConnectionsClosed) == 1,
             "закрытие соединения не посчитано");
 
         // Кривые данные команды тоже видны в метриках, а не теряются молча.

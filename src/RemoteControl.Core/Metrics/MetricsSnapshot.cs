@@ -47,16 +47,16 @@ public sealed class MetricsSnapshot : IDisposable
     }
 
     /// <summary>Начинает слушать Meter приложения (по имени).</summary>
-    public static MetricsSnapshot Start(string meterName = RemoteControlMetrics.MeterName)
+    public static MetricsSnapshot Start(string meterName = Constants.MeterName)
         => new(meterName);
 
     /// <summary>Сколько всего команд зафиксировано (можно сузить по типу и судьбе).</summary>
     public long Commands(CommandType? type = null, CommandFlow? flow = null)
-        => SumWhere(RemoteControlMetrics.InstrumentCommands, type, flow);
+        => SumWhere(Constants.InstrumentCommands, type, flow);
 
     /// <summary>Сколько всего байт данных команд (можно сузить по типу и судьбе).</summary>
     public long CommandBytes(CommandType? type = null, CommandFlow? flow = null)
-        => SumWhere(RemoteControlMetrics.InstrumentCommandBytes, type, flow);
+        => SumWhere(Constants.InstrumentCommandBytes, type, flow);
 
     /// <summary>Сумма измерений инструмента по всем тегам (для активных соединений — текущее значение).</summary>
     public long Total(string instrument)
@@ -96,12 +96,12 @@ public sealed class MetricsSnapshot : IDisposable
 
             switch (key.Instrument)
             {
-                case RemoteControlMetrics.InstrumentCommands:
+                case Constants.InstrumentCommands:
                     target.Commands[(int)flow] += accumulator.Count;
                     target.LastUtc[(int)flow] = accumulator.LastUtc;
                     break;
 
-                case RemoteControlMetrics.InstrumentCommandBytes:
+                case Constants.InstrumentCommandBytes:
                     target.Bytes[(int)flow] += (long)Math.Round(accumulator.Sum);
                     break;
 
@@ -199,7 +199,7 @@ public sealed class MetricsSnapshot : IDisposable
 
             // У счётчика команд важна сама величина измерения (каждая команда — это 1),
             // у счётчика байт — сумма измерений.
-            total += string.Equals(instrument, RemoteControlMetrics.InstrumentCommands, StringComparison.Ordinal)
+            total += string.Equals(instrument, Constants.InstrumentCommands, StringComparison.Ordinal)
                 ? accumulator.Count
                 : (long)Math.Round(accumulator.Sum);
         }
@@ -208,9 +208,9 @@ public sealed class MetricsSnapshot : IDisposable
     }
 
     private static bool IsCommandInstrument(string instrument)
-        => instrument is RemoteControlMetrics.InstrumentCommands
-            or RemoteControlMetrics.InstrumentCommandBytes
-            or RemoteControlMetrics.InstrumentCommandSize;
+        => instrument is Constants.InstrumentCommands
+            or Constants.InstrumentCommandBytes
+            or Constants.InstrumentCommandSize;
 
     /// <summary>Достаёт из нормализованных тегов тип команды и её судьбу.</summary>
     private static bool TryParseTags(string tags, out string typeName, out string flowName)
@@ -228,11 +228,11 @@ public sealed class MetricsSnapshot : IDisposable
             {
                 var key = part[..equals];
                 var value = part[(equals + 1)..];
-                if (string.Equals(key, RemoteControlMetrics.CommandTypeTag, StringComparison.Ordinal))
+                if (string.Equals(key, Constants.CommandTypeTag, StringComparison.Ordinal))
                 {
                     typeName = value;
                 }
-                else if (string.Equals(key, RemoteControlMetrics.CommandFlowTag, StringComparison.Ordinal))
+                else if (string.Equals(key, Constants.CommandFlowTag, StringComparison.Ordinal))
                 {
                     flowName = value;
                 }

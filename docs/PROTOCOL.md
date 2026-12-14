@@ -604,7 +604,7 @@ VideoCursorShape (0x0151):   u16 cursorType  CursorType
 Метрики живут в корне Core (`src\RemoteControl.Core\Metrics`) и собраны на стандартном
 `System.Diagnostics.Metrics` — без сторонних пакетов, `Meter` входит в состав рантайма.
 
-Один `Meter` с именем `RemoteControl`, инструменты по подсистемам:
+Один `Meter` с именем `RemoteControl`; имена Meter, инструментов и тегов лежат в `Metrics\Constants.cs` (по этим строкам настраиваются внешние сборщики, поэтому они в одном месте). Инструменты по подсистемам:
 
 | Инструмент | Тип | Теги | Что показывает |
 |---|---|---|---|
