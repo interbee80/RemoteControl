@@ -3,19 +3,23 @@ using RemoteControl.Core.Protocol.V2.Enums;
 namespace RemoteControl.Core.Protocol.V2.Protocols;
 
 /// <summary>
-/// Правило протокола: пока вход не выполнен, никакие команды, кроме самого входа,
-/// не разрешены — ни на отправку, ни на приём.
+/// Правило протокола: пока соединение не «открыто», посторонние команды не разрешены —
+/// ни на отправку, ни на приём. Что открывает соединение, зависит от его роли.
 /// </summary>
 /// <remarks>
-/// Состояние живёт отдельно от соединения и знает только три вещи: команда входа,
-/// ответ на неё и служебное поддержание связи. Список команд здесь не дублируется:
-/// до входа пропускаются ровно те типы, которые перечислены в
-/// <see cref="IsAllowedBeforeLogin"/>, всё остальное — независимо от того, знает ли
-/// эта сборка такую команду.
+/// На управляющем соединении открывает вход (<c>LoginRequest</c> → <c>LoginResult</c>);
+/// на соединении данных — привязка (<c>Bind</c> → <c>BindOk</c>). Так пароль и ключ
+/// передаются ровно один раз, на управляющем соединении, и не гуляют по всем потокам.
 /// </remarks>
 public sealed class LoginGate
 {
     private int _state = (int)SessionState.Anonymous;
+
+    /// <param name="role">Роль соединения: управляющее или данных.</param>
+    public LoginGate(SessionRole role = SessionRole.Control) => Role = role;
+
+    /// <summary>Роль соединения, для которого действует правило.</summary>
+    public SessionRole Role { get; }
 
     /// <summary>Текущее состояние сеанса.</summary>
     public SessionState State => (SessionState)Volatile.Read(ref _state);
@@ -25,13 +29,17 @@ public sealed class LoginGate
     public bool IsClosed => State == SessionState.Closed;
 
     /// <summary>
-    /// Команды, которые разрешены до входа: запрос входа, ответ на него, корректное
-    /// завершение и проверка живучести (иначе зависшее до входа соединение не отличить
-    /// от живого).
+    /// Команды, которые разрешены до открытия соединения: на управляющем — вход и служебные,
+    /// на соединении данных — привязка и служебные. Служебные (ping/pong/bye) нужны, чтобы
+    /// зависшее соединение отличалось от живого.
     /// </summary>
-    public static bool IsAllowedBeforeLogin(CommandType type)
-        => type is CommandType.LoginRequest or CommandType.LoginResult
-            or CommandType.Ping or CommandType.Pong or CommandType.Bye;
+    public bool IsAllowedBeforeLogin(CommandType type) => Role switch
+    {
+        SessionRole.Data => type is CommandType.Bind or CommandType.BindOk
+            or CommandType.Ping or CommandType.Pong or CommandType.Bye,
+        _ => type is CommandType.LoginRequest or CommandType.LoginResult
+            or CommandType.Ping or CommandType.Pong or CommandType.Bye,
+    };
 
     /// <summary>Можно ли отправить команду в текущем состоянии.</summary>
     public bool CanSend(CommandType type) => IsAllowed(type);
@@ -58,13 +66,22 @@ public sealed class LoginGate
             return false;
         }
 
-        return Interlocked.CompareExchange(ref _state, (int)SessionState.Authenticated,
-            (int)SessionState.Anonymous) == (int)SessionState.Anonymous;
+        return Open();
     }
+
+    /// <summary>
+    /// Соединение данных привязано к сеансу: дальше на нём разрешены команды потока.
+    /// Возвращает <c>true</c>, если соединение открыто именно этим вызовом.
+    /// </summary>
+    public bool MarkBound() => Open();
 
     /// <summary>Соединение закрыто: не разрешено ничего.</summary>
     public void MarkClosed() => Interlocked.Exchange(ref _state, (int)SessionState.Closed);
 
     /// <summary>Возврат в исходное состояние (новое соединение тем же объектом).</summary>
     public void Reset() => Volatile.Write(ref _state, (int)SessionState.Anonymous);
+
+    private bool Open()
+        => Interlocked.CompareExchange(ref _state, (int)SessionState.Authenticated,
+            (int)SessionState.Anonymous) == (int)SessionState.Anonymous;
 }

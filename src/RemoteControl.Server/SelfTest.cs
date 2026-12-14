@@ -13,6 +13,7 @@ using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Protocol.V2.Extensions;
 using RemoteControl.Core.Protocol.V2.Protocols;
+using RemoteControl.Core.Protocol.V2.Sessions;
 using RemoteControl.Core.Security;
 using RemoteControl.Core.Video;
 #pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
@@ -57,6 +58,7 @@ public static class SelfTest
             ("Метрики v2: счётчики по типам команд", TestCommandMetrics),
             ("Настройка передачи v2: поля с идентификатором и длиной", TestTransferConfig),
             ("Видео v2: экран, кадр, тайлы и курсор", TestVideoCommands),
+            ("Соединения данных v2: привязка по токену", TestDataConnections),
         };
 
         foreach (var (name, body) in checks)
@@ -1173,14 +1175,15 @@ public static class SelfTest
 
         foreach (var status in new[] { LoginStatus.Ok, LoginStatus.BadCredentials, LoginStatus.LockedOut })
         {
-            var command = new LoginResultCommand(status, status == LoginStatus.Ok ? null : "неверный пароль");
+            var command = new LoginResultCommand(status, status == LoginStatus.Ok ? null : "неверный пароль",
+                status == LoginStatus.Ok ? MakeKeyBytes(BindCommand.TokenBytes) : default);
             Assert(command.CommandType == CommandType.LoginResult, "результат входа назвал не тот тип команды");
             var encoded = command.GenerateData();
             Assert(BaseCommandData.TryDecode<LoginResultCommand>(encoded, out var decoded, out var error),
                 $"результат входа {status} не разобран: {error}");
             Assert(decoded!.Status == status, "статус результата входа не совпал");
-            Assert(decoded.Text == command.Text,
-                "текст результата входа не совпал");
+            Assert(decoded.Text == command.Text, "текст результата входа не совпал");
+            Assert(decoded.Token.AsSpan().SequenceEqual(command.Token), "токен результата входа не совпал");
         }
 
         Assert(!BaseCommandData.TryDecode<LoginResultCommand>([], out _, out _), "пустой результат входа разобран");
@@ -1358,7 +1361,7 @@ public static class SelfTest
             Assert(login?.LoginType == LoginType.ServerPassword && login.Password == password,
                 "сервер получил неверные данные входа");
 
-            var result = new LoginResultCommand(LoginStatus.Ok);
+            var result = new LoginResultCommand(LoginStatus.Ok, null, MakeKeyBytes(BindCommand.TokenBytes));
             await server.Send(result, cts.Token);
             Assert(server.ApplyLoginResult(LoginStatus.Ok), "сервер не открыл сеанс после успешного входа");
 
@@ -1673,6 +1676,203 @@ public static class SelfTest
         Assert(!BaseCommandData.TryDecode<VideoCursorShapeCommand>(header.ToArray(), out _, out _),
             "нестандартный вид курсора без изображения разобран");
         return true;
+    }
+
+    /// <summary>
+    /// Соединения данных v2: вход на управляющем соединении выдаёт токен, соединения данных
+    /// привязываются по нему (<c>Bind</c>/<c>BindOk</c>), а не паролем. Проверяется и хранилище
+    /// токенов (повторная привязка потока отклоняется, освобождённый токен не работает), и весь
+    /// путь на реальных сокетах: вход → токен → привязка видео → видеокоманды на привязанном
+    /// соединении, плюс отказы — чужой токен и попытка привязки на управляющем соединении.
+    /// </summary>
+    private static bool TestDataConnections()
+    {
+        var token = new byte[BindCommand.TokenBytes];
+        Random.Shared.NextBytes(token);
+
+        // 1. Команды: круговое кодирование и отказ на токене не того размера.
+        var bind = new BindCommand(DataStreamKind.Video, token);
+        Assert(bind.CommandType == CommandType.Bind, "привязка назвала не тот тип команды");
+        Assert(BaseCommandData.TryDecode<BindCommand>(bind.GenerateData(), out var bindDecoded, out var bindError),
+            $"привязка не разобрана: {bindError}");
+        Assert(bindDecoded!.StreamKind == DataStreamKind.Video && bindDecoded.Token.AsSpan().SequenceEqual(token),
+            "привязка восстановлена неверно");
+        Assert(!BaseCommandData.TryDecode<BindCommand>([1, 0, 4, 0, 0, 0, 9, 9, 9, 9], out _, out _),
+            "привязка с коротким токеном разобрана");
+        AssertThrows<ArgumentException>(() => new BindCommand(DataStreamKind.Unknown, token),
+            "привязка без вида потока");
+        AssertThrows<ArgumentException>(() => new BindCommand(DataStreamKind.Video, token.AsSpan(0, 8)),
+            "привязка с токеном в 8 байт");
+
+        var bindOk = new BindOkCommand(BindStatus.AlreadyBound, "поток уже открыт");
+        Assert(BaseCommandData.TryDecode<BindOkCommand>(bindOk.GenerateData(), out var bindOkDecoded, out var bindOkError),
+            $"итог привязки не разобран: {bindOkError}");
+        Assert(bindOkDecoded!.Status == BindStatus.AlreadyBound && bindOkDecoded.Reason == "поток уже открыт",
+            "итог привязки восстановлен неверно");
+
+        // 2. Хранилище токенов: поток одного вида открывается один раз.
+        var registry = new SessionTokenRegistry();
+        var ticket = registry.Issue("session-1");
+        Assert(ticket.Token.Length == BindCommand.TokenBytes && registry.Count == 1,
+            "токен выдан неверного размера или не учтён");
+        Assert(registry.TryBind(ticket.Token, DataStreamKind.Video, out var boundTicket, out var videoStatus) &&
+               videoStatus == BindStatus.Ok && boundTicket?.SessionId == "session-1",
+            "видеопоток не привязался");
+        Assert(!registry.TryBind(ticket.Token, DataStreamKind.Video, out _, out var repeatStatus) &&
+               repeatStatus == BindStatus.AlreadyBound,
+            "повторная привязка того же потока разрешена");
+        Assert(registry.TryBind(ticket.Token, DataStreamKind.Input, out _, out _),
+            "второй поток другим видом не привязался");
+        Assert(!registry.TryBind([1, 2, 3], DataStreamKind.Video, out _, out var badStatus) &&
+               badStatus == BindStatus.BadToken,
+            "неизвестный токен принят");
+        Assert(registry.Release(ticket.Token) && registry.Count == 0, "токен не освобождён");
+        Assert(!registry.TryBind(ticket.Token, DataStreamKind.Files, out _, out var releasedStatus) &&
+               releasedStatus == BindStatus.BadToken,
+            "освобождённый токен всё ещё работает");
+
+        return RunDataConnectionsAsync().GetAwaiter().GetResult();
+    }
+
+    private static async Task<bool> RunDataConnectionsAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            const string password = "ПарольСервера-123";
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            var registry = new SessionTokenRegistry();
+
+            // --- управляющее соединение: вход выдаёт токен ---
+            var acceptControl = CommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var controlClient = new GatedProtocol(
+                await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token), role: "клиент: управление");
+            await using var controlServer = new GatedProtocol(await acceptControl, role: "сервер: управление");
+
+            var loginReceived = new TaskCompletionSource<LoginCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var loginResultReceived = new TaskCompletionSource<LoginResultCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            using var foreignOnControl = new SemaphoreSlim(0);
+
+            controlServer.Recv += (type, data) =>
+            {
+                if (type != CommandType.LoginRequest)
+                {
+                    foreignOnControl.Release();
+                    return;
+                }
+
+                LoginCommand.TryDecode(data, out var command, out _);
+                loginReceived.TrySetResult(command);
+            };
+
+            controlClient.Recv += (type, data) =>
+            {
+                if (type == CommandType.LoginResult)
+                {
+                    BaseCommandData.TryDecode<LoginResultCommand>(data, out var command, out _);
+                    loginResultReceived.TrySetResult(command);
+                }
+            };
+
+            // На управляющем соединении привязка запрещена — даже если отправить её в обход шлюза.
+            var bypass = new BindCommand(DataStreamKind.Video, new byte[BindCommand.TokenBytes]);
+            await controlClient.Inner.Send(bypass, cts.Token);
+            await Task.Delay(150, cts.Token);
+            Assert(foreignOnControl.CurrentCount == 0, "сервер принял привязку на управляющем соединении");
+
+            await controlClient.Send(new LoginCommand(password), cts.Token);
+            var loginCommand = await loginReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(loginCommand?.LoginType == LoginType.ServerPassword && loginCommand.Password == password,
+                "сервер получил неверные данные входа");
+
+            var ticket = registry.Issue("session-1");
+            await controlServer.Send(new LoginResultCommand(LoginStatus.Ok, null, ticket.Token), cts.Token);
+            Assert(controlServer.ApplyLoginResult(LoginStatus.Ok), "сервер не открыл сеанс после входа");
+
+            var loginResult = await loginResultReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(loginResult?.IsSuccess == true && loginResult.Token.AsSpan().SequenceEqual(ticket.Token),
+                "клиент не получил токен сеанса");
+            Assert(controlClient.ApplyLoginResult(loginResult!.Status), "клиент не открыл сеанс после входа");
+
+            // --- соединение данных: привязка по токену, затем видео ---
+            var acceptVideo = CommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var videoClient = new GatedProtocol(
+                await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token),
+                role: "клиент: видео", sessionRole: SessionRole.Data);
+            await using var videoServer = new GatedProtocol(await acceptVideo, role: "сервер: видео",
+                sessionRole: SessionRole.Data);
+
+            var bindReceived = new TaskCompletionSource<BindCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var bindOkReceived = new TaskCompletionSource<BindOkCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var videoReceived = new TaskCompletionSource<VideoFrameBeginCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            videoServer.Recv += (type, data) =>
+            {
+                if (type != CommandType.Bind)
+                {
+                    return;
+                }
+
+                BaseCommandData.TryDecode<BindCommand>(data, out var command, out _);
+                bindReceived.TrySetResult(command);
+            };
+
+            videoClient.Recv += (type, data) =>
+            {
+                switch (type)
+                {
+                    case CommandType.BindOk:
+                        BaseCommandData.TryDecode<BindOkCommand>(data, out var result, out _);
+                        bindOkReceived.TrySetResult(result);
+                        break;
+
+                    case CommandType.VideoFrameBegin:
+                        BaseCommandData.TryDecode<VideoFrameBeginCommand>(data, out var frame, out _);
+                        videoReceived.TrySetResult(frame);
+                        break;
+                }
+            };
+
+            await videoClient.Send(new BindCommand(DataStreamKind.Video, ticket.Token), cts.Token);
+            var receivedBind = await bindReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(receivedBind?.StreamKind == DataStreamKind.Video, "сервер получил привязку другого потока");
+
+            var bindStatus = registry.TryBind(receivedBind!.Token, receivedBind.StreamKind, out _, out var status)
+                ? BindStatus.Ok
+                : status;
+            await videoServer.Send(new BindOkCommand(bindStatus), cts.Token);
+            Assert(videoServer.ApplyBind(bindStatus), "сервер не открыл привязанное соединение");
+
+            var clientBindOk = await bindOkReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(clientBindOk?.IsSuccess == true, "клиент получил отказ привязки");
+            Assert(videoClient.ApplyBind(clientBindOk!.Status), "клиент не открыл привязанное соединение");
+
+            var geometry = new VideoScreenInfoCommand(1, VideoScreenInfoCommand.AllMonitors, DesktopKind.Default,
+                0, 0, 1920, 1080, 1920, 1080, 1.0, "Default");
+            await videoServer.Send(geometry, cts.Token);
+            await videoServer.Send(new VideoFrameBeginCommand(1, VideoFrameFlags.KeyFrame, 1, 1, 4), cts.Token);
+
+            var clientFrame = await videoReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(clientFrame?.FrameId == 1 && clientFrame.IsKeyFrame,
+                "видеокадр не дошёл по привязанному соединению");
+
+            // --- отказ: чужой токен ---
+            var badStatus2 = registry.TryBind(new byte[BindCommand.TokenBytes], DataStreamKind.Video, out _,
+                out var unknownTokenStatus) ? BindStatus.Ok : unknownTokenStatus;
+            Assert(badStatus2 == BindStatus.BadToken, $"чужой токен дал статус {badStatus2}");
+            return true;
+        }
+        finally
+        {
+            listener.Stop();
+        }
     }
 
     private static void Assert(bool condition, string message)

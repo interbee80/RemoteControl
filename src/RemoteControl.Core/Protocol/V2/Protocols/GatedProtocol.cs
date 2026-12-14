@@ -33,10 +33,14 @@ public sealed class GatedProtocol : IProtocol
     /// <param name="inner">Протокол обмена, поверх которого действует правило входа.</param>
     /// <param name="gate">Состояние сеанса; по умолчанию создаётся новое (без входа).</param>
     /// <param name="role">Подпись для журнала: «клиент», «сервер», имя потока.</param>
-    public GatedProtocol(IProtocol inner, LoginGate? gate = null, string role = "command")
+    /// <param name="sessionRole">
+    /// Роль соединения: управляющее открывается входом, соединение данных — привязкой.
+    /// </param>
+    public GatedProtocol(IProtocol inner, LoginGate? gate = null, string role = "command",
+        SessionRole sessionRole = SessionRole.Control)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-        _gate = gate ?? new LoginGate();
+        _gate = gate ?? new LoginGate(sessionRole);
         _role = role;
 
 
@@ -91,6 +95,26 @@ public sealed class GatedProtocol : IProtocol
         if (opened)
         {
             Log.Debug($"[{_role}] вход выполнен, сеанс открыт.", nameof(GatedProtocol));
+        }
+
+        return opened;
+    }
+
+    /// <summary>
+    /// Учитывает успешную привязку потока: на соединении данных это открывает обмен так же,
+    /// как вход на управляющем. Возвращает <c>true</c>, если соединение открыто этим вызовом.
+    /// </summary>
+    public bool ApplyBind(BindStatus status)
+    {
+        if (status != BindStatus.Ok)
+        {
+            return false;
+        }
+
+        var opened = _gate.MarkBound();
+        if (opened)
+        {
+            Log.Debug($"[{_role}] соединение данных привязано к сеансу.", nameof(GatedProtocol));
         }
 
         return opened;
