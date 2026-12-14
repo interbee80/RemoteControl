@@ -1,0 +1,347 @@
+using System.Net.Sockets;
+using RemoteControl.Core.Diagnostics;
+
+namespace RemoteControl.Core.Protocol.V2;
+
+/// <summary>
+/// Обмен командами поверх потока: формат <c>[u16 тип][u32 длина][данные]</c>, один цикл
+/// приёма, один писатель. Один класс обслуживает и клиента, и сервер — сторона
+/// определяется тем, кто создал соединение (<see cref="ConnectAsync"/> или
+/// <see cref="AcceptAsync"/>), а не поведением протокола.
+/// </summary>
+public sealed class CommandProtocol : IProtocol
+{
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly CancellationTokenSource _cts = new();
+
+    /// <summary>
+    /// Заголовок отправки — один буфер на объект, используется только под <see cref="_sendLock"/>.
+    /// Буфер приёма отдельный (см. цикл приёма): общий массив на оба направления — это ровно
+    /// та ошибка, из-за которой в v1 кадры портились под нагрузкой.
+    /// </summary>
+    private readonly byte[] _sendHeader = new byte[CommandFraming.HeaderSize];
+
+    private Stream? _stream;
+    private TcpClient? _client;
+    private Task? _receiveLoop;
+    private int _closed;
+    private int _disposed;
+    private long _sentCommands;
+    private long _sentBytes;
+    private long _receivedCommands;
+    private long _receivedBytes;
+
+    /// <inheritdoc />
+    public event CommandReceivedHandler? Recv;
+
+    /// <summary>Соединение завершено. <c>null</c> — штатное закрытие, иначе причина.</summary>
+    public event Action<CommandProtocol, Exception?>? Closed;
+
+    /// <summary>Обмен идёт: протокол инициализирован и соединение не закрыто.</summary>
+    public bool IsConnected => Volatile.Read(ref _closed) == 0 && _stream is not null;
+
+    /// <summary>Причина закрытия: <c>null</c> — закрыли сами или удалённая сторона закрыла поток.</summary>
+    public Exception? CloseReason { get; private set; }
+
+    /// <summary>Время последней принятой команды (для контроля бездействия уровнем выше).</summary>
+    public DateTime LastReceivedUtc { get; private set; } = DateTime.UtcNow;
+
+    public long SentCommands => Interlocked.Read(ref _sentCommands);
+
+    public long SentBytes => Interlocked.Read(ref _sentBytes);
+
+    public long ReceivedCommands => Interlocked.Read(ref _receivedCommands);
+
+    public long ReceivedBytes => Interlocked.Read(ref _receivedBytes);
+
+    /// <inheritdoc />
+    public Task Init(Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (_stream is not null)
+        {
+            throw new InvalidOperationException("Init уже выполнен: протокол привязан к потоку.");
+        }
+
+        if (Volatile.Read(ref _closed) != 0)
+        {
+            throw new InvalidOperationException("Протокол закрыт, привязывать поток поздно.");
+        }
+
+        _stream = stream;
+        LastReceivedUtc = DateTime.UtcNow;
+        _receiveLoop = Task.Run(() => ReceiveLoopAsync(_cts.Token), CancellationToken.None);
+        Log.Debug($"Обмен командами запущен: {Describe(stream)}", nameof(CommandProtocol));
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public async Task Send(CommandType type, ReadOnlyMemory<byte> data,
+        CancellationToken cancellationToken = default)
+    {
+        var stream = _stream ?? throw new InvalidOperationException(
+            "Протокол не инициализирован: сначала вызовите Init.");
+
+        if (Volatile.Read(ref _closed) != 0)
+        {
+            throw new InvalidOperationException("Соединение закрыто.");
+        }
+
+        if (data.Length > CommandFraming.MaxDataLength)
+        {
+            throw new ArgumentOutOfRangeException(nameof(data), data.Length,
+                $"Данные команды больше предела {CommandFraming.MaxDataLength} байт.");
+        }
+
+        await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            CommandFraming.WriteHeader(_sendHeader, type, data.Length);
+            await stream.WriteAsync(_sendHeader, cancellationToken).ConfigureAwait(false);
+            if (data.Length > 0)
+            {
+                await stream.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+            }
+
+            // Явный Flush не нужен: NetworkStream пишет сразу, SslStream сбрасывает запись
+            // при каждой записи. FlushAsync на SslStream стоит дорого и на каждом кадре не нужен.
+            Interlocked.Increment(ref _sentCommands);
+            Interlocked.Add(ref _sentBytes, data.Length + CommandFraming.HeaderSize);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
+    /// <summary>Подключение к серверу по TCP и запуск обмена (сторона клиента).</summary>
+    public static async Task<CommandProtocol> ConnectAsync(string host, int port,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        var client = new TcpClient { NoDelay = true };
+        try
+        {
+            await client.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+            var protocol = new CommandProtocol { _client = client };
+            await protocol.Init(client.GetStream(), cancellationToken).ConfigureAwait(false);
+            return protocol;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Приём соединения и запуск обмена (сторона сервера).</summary>
+    public static async Task<CommandProtocol> AcceptAsync(TcpListener listener,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        var client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            client.NoDelay = true;
+            var protocol = new CommandProtocol { _client = client };
+            await protocol.Init(client.GetStream(), cancellationToken).ConfigureAwait(false);
+            return protocol;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
+    {
+        var stream = _stream!;
+
+        // Буфер приёма — свой, отдельный от буфера отправки: заголовок читается в несколько
+        // чтений, и общий массив на этом месте уже ломал обмен.
+        var header = new byte[CommandFraming.HeaderSize];
+        Exception? failure = null;
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (!await ReadExactlyAsync(stream, header, cancellationToken).ConfigureAwait(false))
+                {
+                    break; // поток закрыт удалённой стороной между командами — это штатный конец
+                }
+
+                if (!CommandFraming.TryReadHeader(header, out var type, out var length))
+                {
+                    throw new ProtocolException(
+                        "Некорректный заголовок команды: " + Convert.ToHexString(header) +
+                        ". Синхронизация обмена потеряна.");
+                }
+
+                byte[] data;
+                if (length == 0)
+                {
+                    data = [];
+                }
+                else
+                {
+                    data = new byte[length];
+                    if (!await ReadExactlyAsync(stream, data, cancellationToken).ConfigureAwait(false))
+                    {
+                        throw new ProtocolException("Обрыв соединения внутри команды.");
+                    }
+                }
+
+                LastReceivedUtc = DateTime.UtcNow;
+                Interlocked.Increment(ref _receivedCommands);
+                Interlocked.Add(ref _receivedBytes, length + CommandFraming.HeaderSize);
+                RaiseRecv(type, data);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // штатное закрытие
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+        finally
+        {
+            CloseInternal(failure);
+        }
+    }
+
+    /// <summary>
+    /// Вызов обработчика. Список подписчиков не перебирается через GetInvocationList:
+    /// это выделение памяти на каждую команду, то есть на горячем пути. Плата — если
+    /// обработчик бросит исключение, следующие подписчики в этом вызове не получат команду;
+    /// поэтому исключение обработчика гасится и пишется в журнал.
+    /// </summary>
+    private void RaiseRecv(CommandType type, byte[] data)
+    {
+        var handler = Recv;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler(type, data);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Обработчик команды {type} бросил исключение: {ex.GetType().Name}: {ex.Message}",
+                nameof(CommandProtocol));
+        }
+    }
+
+    private static async ValueTask<bool> ReadExactlyAsync(Stream stream, Memory<byte> buffer,
+        CancellationToken cancellationToken)
+    {
+        var offset = 0;
+        while (offset < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer[offset..], cancellationToken).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                if (offset == 0)
+                {
+                    return false;
+                }
+
+                throw new ProtocolException("Обрыв соединения внутри команды.");
+            }
+
+            offset += read;
+        }
+
+        return true;
+    }
+
+    private void CloseInternal(Exception? reason)
+    {
+        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        {
+            return;
+        }
+
+        CloseReason = reason;
+        try
+        {
+            _cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // протокол уже освобождён
+        }
+
+        try
+        {
+            _stream?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Ошибка закрытия потока обмена: {ex.Message}", nameof(CommandProtocol));
+        }
+
+        if (reason is not null)
+        {
+            Log.Debug($"Обмен командами завершён с ошибкой: {reason.GetType().Name}: {reason.Message}",
+                nameof(CommandProtocol));
+        }
+
+        var closed = Closed;
+        if (closed is null)
+        {
+            return;
+        }
+
+        try
+        {
+            closed(this, reason);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Обработчик закрытия бросил исключение: {ex.Message}", nameof(CommandProtocol));
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // Повторный вызов должен быть безопасен: освобождение идёт и из обработчиков,
+        // и из using — второй раз освобождать _cts нельзя.
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        CloseInternal(null);
+
+        if (_receiveLoop is not null)
+        {
+            // Ждём цикл приёма, но не бесконечно: при закрытом сокете он завершается сам.
+            await Task.WhenAny(_receiveLoop, Task.Delay(2000)).ConfigureAwait(false);
+        }
+
+        _client?.Dispose();
+
+        // _sendLock намеренно не освобождается: SemaphoreSlim без AvailableWaitHandle
+        // не держит ресурсов, а Dispose во время отправки дал бы ObjectDisposedException.
+        _cts.Dispose();
+    }
+
+    private static string Describe(Stream stream)
+    {
+        if (stream is NetworkStream network)
+        {
+            var endpoint = network.Socket.RemoteEndPoint ?? network.Socket.LocalEndPoint;
+            return endpoint?.ToString() ?? "tcp";
+        }
+
+        return stream.GetType().Name;
+    }
+}

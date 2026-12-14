@@ -1,8 +1,12 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using RemoteControl.Core.Protocol.V1;
+using RemoteControl.Core.Protocol.V2;
 using RemoteControl.Core.Security;
 using RemoteControl.Core.Video;
 #pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
@@ -41,6 +45,7 @@ public static class SelfTest
             ("Пакет обновления: сборка, манифест, контрольные суммы", TestUpdatePackage),
             ("Перехват клавиш: подавление только по правилам и без потери клавиатуры", TestKeyboardSuppression),
             ("Кадрирование канала: приём и отправка одновременно, под нагрузкой", TestChannelFraming),
+            ("Команды v2: формат [тип][длина][данные] и IProtocol по TCP", TestCommandProtocol),
         };
 
         foreach (var (name, body) in checks)
@@ -955,6 +960,157 @@ public static class SelfTest
             base.Dispose(disposing);
         }
     }
+    /// <summary>
+    /// Протокол обмена v2: жёсткий формат команды <c>[u16 тип][u32 длина][данные]</c> и
+    /// интерфейс <c>IProtocol</c> (Init/Send/Recv) на настоящем TCP-соединении.
+    /// Проверяется и сам формат (little-endian, предел длины), и поведение обмена: пустые
+    /// данные, крупная команда, порядок команд при последовательной отправке и отсутствие
+    /// потерь и порчи при одновременной отправке из нескольких потоков.
+    /// </summary>
+    private static bool TestCommandProtocol()
+    {
+        var header = new byte[CommandFraming.HeaderSize];
+
+        // 1. Заголовок: 6 байт, тип u16 и длина u32 — little-endian.
+        Assert(CommandFraming.HeaderSize == 6, "заголовок команды должен быть 6 байт");
+        CommandFraming.WriteHeader(header, (CommandType)0x1234, 0x00ABCDEF);
+        Assert(header[0] == 0x34 && header[1] == 0x12, "тип команды не u16 little-endian");
+        Assert(header[2] == 0xEF && header[3] == 0xCD && header[4] == 0xAB && header[5] == 0x00,
+            "длина данных не u32 little-endian");
+
+        Assert(CommandFraming.TryReadHeader(header, out var parsedType, out var parsedLength),
+            "корректный заголовок не разобран");
+        Assert((ushort)parsedType == 0x1234, "разобранный тип команды не совпал с записанным");
+        Assert(parsedLength == 0x00ABCDEF, "разобранная длина не совпала с записанной");
+
+        // 2. Длина сверх предела — это уже не наш поток: заголовок обязан отвергаться.
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(CommandFraming.LengthOffset),
+            (uint)(CommandFraming.MaxDataLength + 1));
+        Assert(!CommandFraming.TryReadHeader(header, out _, out _),
+            "длина сверх предела должна отвергаться");
+
+        return TestCommandProtocolOverTcpAsync().GetAwaiter().GetResult();
+    }
+
+    private static async Task<bool> TestCommandProtocolOverTcpAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            var acceptTask = CommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var client = await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
+            await using var server = await acceptTask;
+
+            var received = new ConcurrentQueue<(ushort Type, byte[] Data)>();
+            using var signal = new SemaphoreSlim(0);
+            server.Recv += (type, data) =>
+            {
+                received.Enqueue(((ushort)type, data));
+                signal.Release();
+            };
+
+            // 3. Пустые данные: команда без данных — законная команда, а не «конец связи».
+            await client.Send(CommandType.Unknown, ReadOnlyMemory<byte>.Empty, cts.Token);
+
+            // 4. Крупная команда: мегабайт данных обязан дойти без потерь и искажений.
+            var big = new byte[1024 * 1024];
+            for (var i = 0; i < big.Length; i++)
+            {
+                big[i] = (byte)(i * 31 % 251);
+            }
+
+            await client.Send(CommandType.Unknown, big, cts.Token);
+
+            // 5. Последовательность из 200 команд: порядок обязан сохраниться.
+            var ordered = new byte[200][];
+            for (var i = 0; i < ordered.Length; i++)
+            {
+                ordered[i] = BitConverter.GetBytes(i);
+                await client.Send(CommandType.Unknown, ordered[i], cts.Token);
+            }
+
+            Assert(await WaitForCommandsAsync(signal, 202, cts.Token), "не все последовательные команды дошли");
+            var snapshot = received.ToArray();
+            Assert(snapshot.Length == 202, $"принято {snapshot.Length} команд вместо 202");
+            Assert(snapshot[0].Data.Length == 0, "команда с пустыми данными пришла с данными");
+            Assert(snapshot[1].Data.AsSpan().SequenceEqual(big), "крупная команда повреждена");
+            for (var i = 0; i < ordered.Length; i++)
+            {
+                Assert(snapshot[i + 2].Data.AsSpan().SequenceEqual(ordered[i]),
+                    $"команда №{i} пришла не по порядку или повреждена");
+            }
+
+            // 6. Одновременная отправка из четырёх потоков: все команды доходят целиком.
+            const int senders = 4;
+            const int perSender = 100;
+            await Task.WhenAll(Enumerable.Range(0, senders).Select(sender => Task.Run(async () =>
+            {
+                for (var i = 0; i < perSender; i++)
+                {
+                    await client.Send(CommandType.Unknown, BitConverter.GetBytes((sender + 1) * 10_000 + i),
+                        cts.Token);
+                }
+            })));
+
+            Assert(await WaitForCommandsAsync(signal, senders * perSender, cts.Token),
+                "не все одновременные команды дошли");
+
+            var concurrent = received.ToArray().Skip(202).ToArray();
+            Assert(concurrent.Length == senders * perSender,
+                $"одновременных команд {concurrent.Length} вместо {senders * perSender}");
+            var seen = new HashSet<int>();
+            foreach (var (_, data) in concurrent)
+            {
+                Assert(data.Length == 4, "одновременная команда пришла другой длины");
+                seen.Add(BitConverter.ToInt32(data));
+            }
+
+            Assert(seen.Count == senders * perSender,
+                $"команды повреждены: уникальных {seen.Count} из {senders * perSender}");
+
+            // 7. Счётчики протокола совпадают с тем, что реально отправлено и принято.
+            var expected = 202 + senders * perSender;
+            Assert(client.SentCommands == expected, $"отправлено {client.SentCommands} вместо {expected}");
+            Assert(server.ReceivedCommands == expected, $"принято {server.ReceivedCommands} вместо {expected}");
+
+            // 8. После закрытия отправка падает, а не висит молча.
+            await client.DisposeAsync();
+            Assert(!client.IsConnected, "после закрытия протокол считает себя подключённым");
+            try
+            {
+                await client.Send(CommandType.Unknown, ReadOnlyMemory<byte>.Empty, cts.Token);
+                Assert(false, "отправка после закрытия должна приводить к ошибке");
+            }
+            catch (InvalidOperationException)
+            {
+                // так и должно быть
+            }
+
+            return true;
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private static async Task<bool> WaitForCommandsAsync(SemaphoreSlim signal, int count,
+        CancellationToken cancellationToken)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            if (!await signal.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static void Assert(bool condition, string message)
     {
         if (!condition)
