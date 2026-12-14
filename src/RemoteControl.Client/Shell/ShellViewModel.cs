@@ -18,9 +18,7 @@ public sealed class ShellViewModel : ViewModelBase
 
     private SavedConnection? _selectedConnection;
     private ActiveSession? _activeSession;
-    private string _newName = string.Empty;
-    private string _newHost = "127.0.0.1";
-    private string _newPort = "7451";
+
     private string _status = "Готово";
     private bool _isConnecting;
 
@@ -29,7 +27,10 @@ public sealed class ShellViewModel : ViewModelBase
         // Сначала команды, потом выделение: сеттер выделения пересчитывает доступность команд.
         ConnectCommand = new RelayCommand(_ => _ = ConnectAsync(), _ => CanConnect);
         AddCommand = new RelayCommand(_ => AddConnection());
-        RemoveCommand = new RelayCommand(_ => RemoveConnection(), _ => SelectedConnection is not null);
+        EditCommand = new RelayCommand(parameter => EditConnection(parameter as SavedConnection),
+            parameter => (parameter as SavedConnection ?? SelectedConnection) is not null);
+        DeleteCommand = new RelayCommand(parameter => DeleteConnection(parameter as SavedConnection),
+            parameter => (parameter as SavedConnection ?? SelectedConnection) is not null);
         CloseSessionCommand = new RelayCommand(_ => _ = CloseActiveAsync(), _ => ActiveSession is not null);
 
         foreach (var connection in _book.Load())
@@ -72,26 +73,6 @@ public sealed class ShellViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Имя для нового подключения.</summary>
-    public string NewName
-    {
-        get => _newName;
-        set => SetProperty(ref _newName, value);
-    }
-
-    /// <summary>Адрес для нового подключения.</summary>
-    public string NewHost
-    {
-        get => _newHost;
-        set => SetProperty(ref _newHost, value);
-    }
-
-    /// <summary>Порт для нового подключения.</summary>
-    public string NewPort
-    {
-        get => _newPort;
-        set => SetProperty(ref _newPort, value);
-    }
 
     /// <summary>Строка состояния приложения.</summary>
     public string Status
@@ -103,11 +84,20 @@ public sealed class ShellViewModel : ViewModelBase
     /// <summary>Команда «Подключиться».</summary>
     public RelayCommand ConnectCommand { get; } = null!;
 
-    /// <summary>Команда «Добавить в список».</summary>
+    /// <summary>Команда «Добавить подключение».</summary>
     public RelayCommand AddCommand { get; } = null!;
 
-    /// <summary>Команда «Удалить из списка».</summary>
-    public RelayCommand RemoveCommand { get; } = null!;
+    /// <summary>Команда «Редактировать подключение» (параметр — элемент списка).</summary>
+    public RelayCommand EditCommand { get; } = null!;
+
+    /// <summary>Команда «Удалить подключение» (параметр — элемент списка).</summary>
+    public RelayCommand DeleteCommand { get; } = null!;
+
+    /// <summary>
+    /// Запрос на ввод параметров подключения: ставит окно, модель только просит.
+    /// Возвращает введённые значения или <c>null</c>, если пользователь отказался.
+    /// </summary>
+    public Func<SavedConnection?, (string Name, string Host, int Port)?>? RequestConnectionEdit { get; set; }
 
     /// <summary>Команда «Закрыть подключение».</summary>
     public RelayCommand CloseSessionCommand { get; } = null!;
@@ -171,16 +161,16 @@ public sealed class ShellViewModel : ViewModelBase
         }
     }
 
-    private void AddConnection()
+    /// <summary>Добавляет подключение через запрос параметров.</summary>
+    public void AddConnection()
     {
-        var host = NewHost.Trim();
-        if (host.Length == 0 || !int.TryParse(NewPort.Trim(), out var port) || port is <= 0 or > 65535)
+        var values = RequestConnectionEdit?.Invoke(null);
+        if (values is null)
         {
-            Status = "Для добавления нужны адрес и корректный порт.";
             return;
         }
 
-        var name = NewName.Trim();
+        var (name, host, port) = values.Value;
         var existing = Connections.FirstOrDefault(connection =>
             string.Equals(connection.Host, host, StringComparison.OrdinalIgnoreCase) && connection.Port == port);
         if (existing is not null)
@@ -193,14 +183,47 @@ public sealed class ShellViewModel : ViewModelBase
         var connection = new SavedConnection { Name = name, Host = host, Port = port };
         Connections.Add(connection);
         SelectedConnection = connection;
-        NewName = string.Empty;
         SaveBook();
         Status = $"Добавлено: {connection.Caption}";
     }
 
-    private void RemoveConnection()
+    /// <summary>Открывает редактирование подключения (или выбранного).</summary>
+    public void EditConnection(SavedConnection? target)
     {
-        var target = SelectedConnection;
+        target ??= SelectedConnection;
+        if (target is null)
+        {
+            return;
+        }
+
+        var values = RequestConnectionEdit?.Invoke(target);
+        if (values is null)
+        {
+            return;
+        }
+
+        var (name, host, port) = values.Value;
+        target.Name = name;
+        target.Host = host;
+        target.Port = port;
+
+        // Список хранит обычные объекты без уведомлений — перечитываем элемент, чтобы
+        // плитка показала новые значения.
+        var index = Connections.IndexOf(target);
+        if (index >= 0)
+        {
+            Connections[index] = target;
+            SelectedConnection = target;
+        }
+
+        SaveBook();
+        Status = $"Изменено: {target.Caption}";
+    }
+
+    /// <summary>Удаляет подключение из списка.</summary>
+    public void DeleteConnection(SavedConnection? target)
+    {
+        target ??= SelectedConnection;
         if (target is null)
         {
             return;
@@ -245,7 +268,8 @@ public sealed class ShellViewModel : ViewModelBase
     private void UpdateCommands()
     {
         ConnectCommand.Refresh();
-        RemoveCommand.Refresh();
+        EditCommand.Refresh();
+        DeleteCommand.Refresh();
         CloseSessionCommand.Refresh();
     }
 }

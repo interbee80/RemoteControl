@@ -1,17 +1,16 @@
 using System.Windows;
 using System.Windows.Input;
-using RemoteControl.Client.Shell;
 
 namespace RemoteControl.Client.Shell;
 
 /// <summary>
-/// Окно клиента: список подключений слева, текущие подключения вкладками справа.
+/// Окно клиента: сверху меню, слева плитки подключений, справа вкладки текущих сеансов.
 /// </summary>
 /// <remarks>
 /// Вся раскладка описана стилями из <c>Themes\Styles.xaml</c>, поэтому на элементах разметки
 /// нет отступов и размеров. Код окна держит только то, что нельзя связать: пароль
-/// (<see cref="System.Windows.Controls.PasswordBox"/> не поддерживает привязку) и горячие
-/// клавиши списка подключений.
+/// (<see cref="System.Windows.Controls.PasswordBox"/> не поддерживает привязку), диалог
+/// редактирования подключения и горячие клавиши списка.
 /// </remarks>
 public partial class ShellWindow : Window
 {
@@ -21,7 +20,12 @@ public partial class ShellWindow : Window
     {
         InitializeComponent();
 
-        _viewModel = new ShellViewModel();
+        _viewModel = new ShellViewModel
+        {
+            // Модель просит параметры — окно показывает диалог: модель остаётся без окон.
+            RequestConnectionEdit = existing => ConnectionEditorWindow.Show(this, existing),
+        };
+
         DataContext = _viewModel;
 
         Loaded += (_, _) => PasswordInput.Focus();
@@ -33,6 +37,26 @@ public partial class ShellWindow : Window
 
     private void OnConnectionDoubleClick(object sender, MouseButtonEventArgs e)
         => _ = _viewModel.ConnectAsync();
+
+    private void OnContextConnect(object sender, RoutedEventArgs e)
+    {
+        if (GetConnection(sender) is { } connection)
+        {
+            _viewModel.SelectedConnection = connection;
+        }
+
+        _ = _viewModel.ConnectAsync();
+    }
+
+    private void OnContextEdit(object sender, RoutedEventArgs e)
+        => _viewModel.EditConnection(GetConnection(sender));
+
+    private void OnContextDelete(object sender, RoutedEventArgs e)
+        => _viewModel.DeleteConnection(GetConnection(sender));
+
+    /// <summary>Элемент списка, на котором открыли контекстное меню.</summary>
+    private static SavedConnection? GetConnection(object sender)
+        => (sender as FrameworkElement)?.DataContext as SavedConnection;
 
     private void OnConnectionKeyDown(object sender, KeyEventArgs e)
     {
