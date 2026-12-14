@@ -278,6 +278,58 @@ public sealed class LoginCommand : BaseCommandData
 Почему не «дописывать поля в конец и обрывать разбор по концу данных»: это работает, пока
 новые поля только добавляются в конец и порядок никогда не меняется — одно нарушение дисциплины
 сдвигает всё последующее. Цена TLV — два байта на поле, а команда отправляется редко.
+### 4.5. Как команда описывает свои поля
+
+Простые команды не пишут кодирование и разбор руками. Поля объявляются один раз — списком
+свойств в порядке записи на провод, — а сборку и разбор делает `BaseCommandData`:
+
+```csharp
+public sealed class VideoFrameBeginCommand : BaseCommandData
+{
+    private static readonly PropertyInfo?[] Fields =
+    [
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(FrameId)),
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(Flags)),
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(GeometryId)),
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(TileCount)),
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(TotalBytes)),
+    ];
+
+    protected override PropertyInfo?[]? Schema => Fields;
+    protected override string? Validate() => TileCount > MaxTiles ? "слишком много тайлов" : null;
+}
+```
+
+Ширина значения на проводе определяется типом свойства, поэтому отдельная таблица смещений не
+нужна:
+
+| Тип свойства | На проводе |
+|---|---|
+| `byte` | u8 |
+| `bool` | u8 (0/1) |
+| `ushort` | u16 |
+| `int` (не отрицательный), `uint` | u32 |
+| `double` | f64 |
+| `string` | u32 длина + UTF-8 |
+| `byte[]` | u32 длина + данные |
+| перечисление | по типу своего основания |
+
+Разбор — `BaseCommandData.TryDecode<T>(data, out command, out error)`: создаёт экземпляр
+(закрытый конструктор без параметров), читает поля по описанию, пропускает хвост как
+расширение новой версией и проверяет значения через `Validate()` — **той же** проверкой, что и
+конструктор, поэтому правила «что считается пригодным» не расходятся.
+
+Команды, у которых раскладка зависит от содержимого, описание полей не объявляют и
+переопределяют `GenerateData()` и `TryReadFields()`:
+
+| Команда | Почему сама |
+|---|---|
+| `LoginCommand` | поля зависят от способа входа |
+| `ConfigSetCommand`, `ConfigStateCommand` | набор полей переменный (TLV) |
+| `VideoFrameTileCommand` | фиксированный 32-байтный заголовок, данные в конце |
+
+Отражение здесь дешёвое: описание полей собирается один раз, значения читаются через
+`PropertyInfo`; на объёмах протокола (десятки-сотни команд в секунду) это не заметно.
 ## 5. Соединения данных и их политика
 
 | Соединение | Направление | Гарантии | Переполнение очереди |

@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -17,98 +18,74 @@ public sealed class VideoFrameBeginCommand : BaseCommandData
     /// <summary>Разумный предел числа тайлов в кадре — защита от мусора в счётчике.</summary>
     public const int MaxTiles = 4096;
 
+    private static readonly PropertyInfo?[] Fields =
+    [
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(FrameId)),
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(Flags)),
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(GeometryId)),
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(TileCount)),
+        typeof(VideoFrameBeginCommand).GetProperty(nameof(TotalBytes)),
+    ];
+
+    /// <summary>Для разбора: поля заполняет база.</summary>
+    private VideoFrameBeginCommand()
+    {
+    }
+
     public VideoFrameBeginCommand(int frameId, VideoFrameFlags flags, int geometryId, int tileCount,
         int totalBytes)
     {
-        if (frameId < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(frameId), frameId, "Номер кадра не может быть отрицательным.");
-        }
-
-        if (geometryId is < 0 or > ushort.MaxValue)
-        {
-            throw new ArgumentOutOfRangeException(nameof(geometryId), geometryId,
-                $"Номер геометрии должен быть в пределах 0…{ushort.MaxValue}.");
-        }
-
-        if (tileCount is < 0 or > MaxTiles)
-        {
-            throw new ArgumentOutOfRangeException(nameof(tileCount), tileCount,
-                $"Число тайлов должно быть в пределах 0…{MaxTiles}.");
-        }
-
-        if (totalBytes < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(totalBytes), totalBytes,
-                "Объём кадра не может быть отрицательным.");
-        }
-
         FrameId = frameId;
         Flags = flags;
-        GeometryId = geometryId;
+        GeometryId = (ushort)geometryId;
         TileCount = tileCount;
         TotalBytes = totalBytes;
+        ThrowIfInvalid();
     }
 
     /// <inheritdoc />
     public override CommandType CommandType => Enums.CommandType.VideoFrameBegin;
 
     /// <summary>Номер кадра, монотонно растёт.</summary>
-    public int FrameId { get; }
+    public int FrameId { get; private set; }
 
     /// <summary>Флаги кадра: опорный, сменилась геометрия.</summary>
-    public VideoFrameFlags Flags { get; }
+    public VideoFrameFlags Flags { get; private set; }
 
     /// <summary>Поколение геометрии, к которому относится кадр.</summary>
-    public int GeometryId { get; }
+    public ushort GeometryId { get; private set; }
 
     /// <summary>Сколько тайлов будет в этом кадре.</summary>
-    public int TileCount { get; }
+    public int TileCount { get; private set; }
 
     /// <summary>Сколько байт данных во всём кадре (для метрик и оценки отставания).</summary>
-    public int TotalBytes { get; }
+    public int TotalBytes { get; private set; }
 
     /// <summary>Полный кадр — клиент очищает буфер перед наложением тайлов.</summary>
     public bool IsKeyFrame => (Flags & VideoFrameFlags.KeyFrame) != 0;
 
     /// <inheritdoc />
-    public override byte[] GenerateData()
-    {
-        var writer = new CommandWriter();
-        writer.WriteUInt32((uint)FrameId);
-        writer.WriteUInt16((ushort)Flags);
-        writer.WriteUInt16((ushort)GeometryId);
-        writer.WriteUInt32((uint)TileCount);
-        writer.WriteUInt32((uint)TotalBytes);
-        return writer.ToArray();
-    }
+    protected override PropertyInfo?[]? Schema => Fields;
 
-    public static bool TryDecode(ReadOnlySpan<byte> data, out VideoFrameBeginCommand? command, out string? error)
+    /// <inheritdoc />
+    protected override string? Validate()
     {
-        command = null;
-        error = null;
-
-        var reader = new CommandReader(data);
-        if (!reader.TryReadUInt32(out var frameId) ||
-            !reader.TryReadUInt16(out var flags) ||
-            !reader.TryReadUInt16(out var geometryId) ||
-            !reader.TryReadUInt32(out var tileCount) ||
-            !reader.TryReadUInt32(out var totalBytes))
+        if (FrameId < 0)
         {
-            error = "начало кадра видео обрезано";
-            return false;
+            return "номер кадра не может быть отрицательным";
         }
 
-        if (frameId > int.MaxValue || tileCount > MaxTiles)
+        if (TileCount is < 0 or > MaxTiles)
         {
-            error = $"начало кадра видео недопустимо: кадр {frameId}, тайлов {tileCount}";
-            return false;
+            return $"число тайлов должно быть в пределах 0…{MaxTiles}, получено {TileCount}";
         }
 
-        reader.SkipRemaining();
-        command = new VideoFrameBeginCommand((int)frameId, (VideoFrameFlags)flags, geometryId,
-            (int)tileCount, (int)Math.Min(totalBytes, int.MaxValue));
-        return true;
+        if (TotalBytes < 0)
+        {
+            return "объём кадра не может быть отрицательным";
+        }
+
+        return null;
     }
 
     public override string ToString()

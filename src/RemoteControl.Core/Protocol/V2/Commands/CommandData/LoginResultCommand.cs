@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -8,67 +9,40 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 /// </summary>
 public sealed class LoginResultCommand : BaseCommandData
 {
+    private static readonly PropertyInfo?[] Fields =
+    [
+        typeof(LoginResultCommand).GetProperty(nameof(Status)),
+        typeof(LoginResultCommand).GetProperty(nameof(Text)),
+    ];
+
+    /// <summary>Для разбора: поля заполняет база.</summary>
+    private LoginResultCommand()
+    {
+    }
+
     /// <param name="status">Итог входа.</param>
     /// <param name="text">Пояснение для человека: причина отказа или замечание.</param>
     public LoginResultCommand(LoginStatus status, string? text = null)
     {
         Status = status;
-        Text = string.IsNullOrEmpty(text) ? null : text;
+        Text = string.IsNullOrEmpty(text) ? string.Empty : text;
     }
 
     /// <inheritdoc />
     public override CommandType CommandType => Enums.CommandType.LoginResult;
 
     /// <summary>Итог входа.</summary>
-    public LoginStatus Status { get; }
+    public LoginStatus Status { get; private set; }
 
-    /// <summary>Пояснение для человека или <c>null</c>.</summary>
-    public string? Text { get; }
+    /// <summary>Пояснение для человека; пустая строка — пояснения нет.</summary>
+    public string Text { get; private set; } = string.Empty;
 
     /// <summary>Вход выполнен.</summary>
     public bool IsSuccess => Status == LoginStatus.Ok;
 
     /// <inheritdoc />
-    public override byte[] GenerateData()
-    {
-        var writer = new CommandWriter();
-        writer.WriteByte((byte)Status);
-        writer.WriteString(Text);
-        return writer.ToArray();
-    }
-
-    /// <summary>Разбирает данные результата входа, пришедшие из сети.</summary>
-    public static bool TryDecode(ReadOnlySpan<byte> data, out LoginResultCommand? command, out string? error)
-    {
-        command = null;
-        error = null;
-
-        var reader = new CommandReader(data);
-        if (!reader.TryReadByte(out var rawStatus))
-        {
-            error = "данные результата входа пусты";
-            return false;
-        }
-
-        if (!reader.TryReadString(out var text))
-        {
-            error = "текст результата входа имеет неверную длину";
-            return false;
-        }
-
-        var status = (LoginStatus)rawStatus;
-        if (status > LoginStatus.ServerError)
-        {
-            // Неизвестный статус не ломает обмен: считаем попытку неудачной и говорим об этом.
-            error = $"неизвестный статус входа: {rawStatus}";
-            return false;
-        }
-
-        reader.SkipRemaining();
-        command = new LoginResultCommand(status, text);
-        return true;
-    }
+    protected override PropertyInfo?[]? Schema => Fields;
 
     public override string ToString()
-        => Text is null ? $"результат входа: {Status}" : $"результат входа: {Status} («{Text}»)";
+        => Text.Length == 0 ? $"результат входа: {Status}" : $"результат входа: {Status} («{Text}»)";
 }

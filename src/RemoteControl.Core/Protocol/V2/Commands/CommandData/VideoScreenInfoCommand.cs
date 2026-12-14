@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -18,6 +19,27 @@ public sealed class VideoScreenInfoCommand : BaseCommandData
 {
     /// <summary>Значение <c>monitorIndex</c>: весь виртуальный стол, все мониторы сразу.</summary>
     public const int AllMonitors = 255;
+
+    private static readonly PropertyInfo?[] Fields =
+    [
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(GeometryId)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(MonitorIndex)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(DesktopKind)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(SourceX)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(SourceY)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(SourceWidth)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(SourceHeight)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(ImageWidth)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(ImageHeight)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(Scale)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(Flags)),
+        typeof(VideoScreenInfoCommand).GetProperty(nameof(DesktopName)),
+    ];
+
+    /// <summary>Для разбора: поля заполняет база.</summary>
+    private VideoScreenInfoCommand()
+    {
+    }
 
     /// <param name="geometryId">Номер поколения геометрии (0…65535).</param>
     /// <param name="monitorIndex">Индекс монитора или <see cref="AllMonitors"/>.</param>
@@ -40,24 +62,8 @@ public sealed class VideoScreenInfoCommand : BaseCommandData
                 $"Номер геометрии должен быть в пределах 0…{ushort.MaxValue}.");
         }
 
-        if (monitorIndex is < 0 or > AllMonitors)
-        {
-            throw new ArgumentOutOfRangeException(nameof(monitorIndex), monitorIndex,
-                $"Индекс монитора должен быть в пределах 0…{AllMonitors}.");
-        }
-
-        if (sourceWidth <= 0 || sourceHeight <= 0 || imageWidth <= 0 || imageHeight <= 0)
-        {
-            throw new ArgumentException("Размеры области и изображения должны быть положительными.");
-        }
-
-        if (scale <= 0 || double.IsNaN(scale) || double.IsInfinity(scale))
-        {
-            throw new ArgumentOutOfRangeException(nameof(scale), scale, "Масштаб должен быть положительным числом.");
-        }
-
-        GeometryId = geometryId;
-        MonitorIndex = monitorIndex;
+        GeometryId = (ushort)geometryId;
+        MonitorIndex = (byte)monitorIndex;
         DesktopKind = desktopKind;
         SourceX = sourceX;
         SourceY = sourceY;
@@ -67,103 +73,67 @@ public sealed class VideoScreenInfoCommand : BaseCommandData
         ImageHeight = imageHeight;
         Scale = scale;
         DesktopName = desktopName ?? string.Empty;
+        ThrowIfInvalid();
     }
 
     /// <inheritdoc />
     public override CommandType CommandType => Enums.CommandType.VideoScreenInfo;
 
     /// <summary>Номер поколения геометрии.</summary>
-    public int GeometryId { get; }
+    public ushort GeometryId { get; private set; }
 
     /// <summary>Индекс монитора или <see cref="AllMonitors"/>.</summary>
-    public int MonitorIndex { get; }
+    public byte MonitorIndex { get; private set; }
 
     /// <summary>Какой рабочий стол захватывается.</summary>
-    public DesktopKind DesktopKind { get; }
+    public DesktopKind DesktopKind { get; private set; }
 
-    public int SourceX { get; }
+    public int SourceX { get; private set; }
 
-    public int SourceY { get; }
+    public int SourceY { get; private set; }
 
-    public int SourceWidth { get; }
+    public int SourceWidth { get; private set; }
 
-    public int SourceHeight { get; }
+    public int SourceHeight { get; private set; }
 
-    public int ImageWidth { get; }
+    public int ImageWidth { get; private set; }
 
-    public int ImageHeight { get; }
+    public int ImageHeight { get; private set; }
 
     /// <summary>Масштаб изображения относительно области захвата.</summary>
-    public double Scale { get; }
+    public double Scale { get; private set; }
 
     /// <summary>Имя рабочего стола Windows.</summary>
-    public string DesktopName { get; }
+    public string DesktopName { get; private set; } = string.Empty;
+
+    /// <summary>Зарезервировано под флаги геометрии: сейчас всегда 0.</summary>
+    public uint Flags { get; private set; }
 
     /// <summary>Захватывается ли весь виртуальный стол.</summary>
     public bool IsAllMonitors => MonitorIndex == AllMonitors;
 
     /// <inheritdoc />
-    public override byte[] GenerateData()
+    protected override PropertyInfo?[]? Schema => Fields;
+
+    /// <inheritdoc />
+    protected override string? Validate()
     {
-        var writer = new CommandWriter();
-        writer.WriteUInt16((ushort)GeometryId);
-        writer.WriteByte((byte)MonitorIndex);
-        writer.WriteByte((byte)DesktopKind);
-        writer.WriteUInt32((uint)SourceX);
-        writer.WriteUInt32((uint)SourceY);
-        writer.WriteUInt32((uint)SourceWidth);
-        writer.WriteUInt32((uint)SourceHeight);
-        writer.WriteUInt32((uint)ImageWidth);
-        writer.WriteUInt32((uint)ImageHeight);
-        writer.WriteDouble(Scale);
-        writer.WriteUInt32(0); // резерв под флаги геометрии
-        writer.WriteString(DesktopName);
-        return writer.ToArray();
-    }
-
-    public static bool TryDecode(ReadOnlySpan<byte> data, out VideoScreenInfoCommand? command, out string? error)
-    {
-        command = null;
-        error = null;
-
-        var reader = new CommandReader(data);
-        if (!reader.TryReadUInt16(out var geometryId) ||
-            !reader.TryReadByte(out var monitorIndex) ||
-            !reader.TryReadByte(out var desktopKind) ||
-            !reader.TryReadUInt32(out var sourceX) ||
-            !reader.TryReadUInt32(out var sourceY) ||
-            !reader.TryReadUInt32(out var sourceWidth) ||
-            !reader.TryReadUInt32(out var sourceHeight) ||
-            !reader.TryReadUInt32(out var imageWidth) ||
-            !reader.TryReadUInt32(out var imageHeight) ||
-            !reader.TryReadDouble(out var scale) ||
-            !reader.TryReadUInt32(out _) ||
-            !reader.TryReadString(out var desktopName))
+        if (SourceX < 0 || SourceY < 0)
         {
-            error = "геометрия видео обрезана или имеет неверную длину";
-            return false;
+            return "координаты области захвата не могут быть отрицательными";
         }
 
-        if (sourceWidth == 0 || sourceHeight == 0 || imageWidth == 0 || imageHeight == 0 ||
-            sourceWidth > int.MaxValue || sourceHeight > int.MaxValue ||
-            imageWidth > int.MaxValue || imageHeight > int.MaxValue ||
-            sourceX > int.MaxValue || sourceY > int.MaxValue)
+        if (SourceWidth <= 0 || SourceHeight <= 0 || ImageWidth <= 0 || ImageHeight <= 0)
         {
-            error = "геометрия видео содержит недопустимые размеры";
-            return false;
+            return "размеры области и изображения должны быть положительными";
         }
 
-        if (scale <= 0 || double.IsNaN(scale) || double.IsInfinity(scale))
+        if (Scale <= 0 || double.IsNaN(Scale) || double.IsInfinity(Scale))
         {
-            error = "геометрия видео содержит недопустимый масштаб";
-            return false;
+            return "масштаб должен быть положительным числом";
         }
 
-        reader.SkipRemaining();
-        command = new VideoScreenInfoCommand(geometryId, monitorIndex, (DesktopKind)desktopKind,
-            (int)sourceX, (int)sourceY, (int)sourceWidth, (int)sourceHeight,
-            (int)imageWidth, (int)imageHeight, scale, desktopName);
-        return true;
+        return null;
     }
 
     public override string ToString()
