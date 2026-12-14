@@ -55,6 +55,7 @@ public static class SelfTest
             ("Вход v2: три способа, кодирование и разбор команды", TestLoginCommands),
             ("Вход v2: без входа других команд нет — шлюз и TCP", TestLoginGate),
             ("Метрики v2: счётчики по типам команд", TestCommandMetrics),
+            ("Настройка передачи v2: поля с идентификатором и длиной", TestTransferConfig),
         };
 
         foreach (var (name, body) in checks)
@@ -1468,6 +1469,101 @@ public static class SelfTest
         snapshot.Reset();
         Assert(snapshot.Commands() == 0 && snapshot.CommandSummary().Count == 0,
             "сброс снимка не очистил измерения");
+        return true;
+    }
+
+    /// <summary>
+    /// Настройка передачи данных: поля уходят парами «идентификатор, длина, значение»,
+    /// поэтому набор расширяется без смены команды. Проверяется круговое кодирование,
+    /// частичное обновление (незаданные поля не меняются), пропуск неизвестных полей и
+    /// значений неподходящей длины, ограничение значений сервером и обрыв данных.
+    /// </summary>
+    private static bool TestTransferConfig()
+    {
+        // 1. Полный набор — круговое кодирование.
+        var full = TransferConfig.CreateDefault();
+        Assert(full.FieldCount == 10, $"в наборе по умолчанию {full.FieldCount} полей вместо 10");
+
+        var encoded = new ConfigSetCommand(full).GenerateData();
+        Assert(ConfigSetCommand.TryDecode(encoded, out var decoded, out var error),
+            $"полный набор не разобран: {error}");
+        var restored = decoded!.Changes;
+        Assert(restored.FieldCount == full.FieldCount, "число полей после разбора не совпало");
+        Assert(restored.FrameRate == full.FrameRate && restored.JpegQuality == full.JpegQuality &&
+               restored.ScalePercent == full.ScalePercent && restored.CursorRate == full.CursorRate &&
+               restored.CursorEnabled == full.CursorEnabled && restored.TileSize == full.TileSize &&
+               restored.OnlyChangedRegions == full.OnlyChangedRegions &&
+               restored.KeyFrameIntervalMs == full.KeyFrameIntervalMs &&
+               restored.TargetKbps == full.TargetKbps && restored.ColorBits == full.ColorBits,
+            "значения настройки после разбора не совпали");
+
+        // 2. Частичное обновление: пришло одно поле — меняется только оно.
+        var server = TransferConfig.CreateDefault();
+        var partial = new TransferConfig { CursorRate = 30 };
+        Assert(ConfigSetCommand.TryDecode(new ConfigSetCommand(partial).GenerateData(), out var partialDecoded, out _),
+            "частичная настройка не разобрана");
+        Assert(partialDecoded!.Changes.FieldCount == 1,
+            "в частичной настройке оказалось больше полей, чем задано");
+        var before = server.Clone();
+        Assert(server.ApplyFrom(partialDecoded.Changes) == 1, "частичная настройка изменила не одно поле");
+        Assert(server.CursorRate == 30, "частота курсора не применилась");
+        Assert(server.FrameRate == before.FrameRate && server.JpegQuality == before.JpegQuality &&
+               server.TargetKbps == before.TargetKbps,
+            "частичная настройка затёрла поля, которых в ней не было");
+
+        // 3. Неизвестное поле (клиент новее сервера) пропускается, известное рядом применяется.
+        var writer = new CommandWriter();
+        writer.WriteByte(2);
+        writer.WriteByte(200);
+        writer.WriteByte(1);
+        writer.WriteBytesRaw([7]);
+        writer.WriteByte((byte)TransferConfigField.FrameRate);
+        writer.WriteByte(1);
+        writer.WriteBytesRaw([25]);
+
+        var ignored = new List<ConfigRejection>();
+        Assert(ConfigSetCommand.TryDecode(writer.ToArray(), out var mixed, out var mixedError, ignored),
+            $"набор с неизвестным полем не разобран: {mixedError}");
+        Assert(mixed!.Changes.FrameRate == 25, "известное поле рядом с неизвестным не применилось");
+        Assert(ignored.Count == 1 && ignored[0].Field == (TransferConfigField)200 &&
+               ignored[0].Reason == ConfigRejectReason.UnknownField,
+            "неизвестное поле не попало в список пропущенных");
+
+        // 4. Значение неподходящей длины для известного поля — пропуск, а не поломка разбора.
+        var badWriter = new CommandWriter();
+        badWriter.WriteByte(1);
+        badWriter.WriteByte((byte)TransferConfigField.FrameRate);
+        badWriter.WriteByte(2);
+        badWriter.WriteBytesRaw([25, 0]);
+        ignored.Clear();
+        Assert(ConfigSetCommand.TryDecode(badWriter.ToArray(), out var badLength, out _, ignored),
+            "набор со значением неподходящей длины не разобран");
+        Assert(badLength!.Changes.IsEmpty, "значение неподходящей длины всё-таки применилось");
+        Assert(ignored.Count == 1 && ignored[0].Reason == ConfigRejectReason.BadValue,
+            "значение неподходящей длины не отмечено как непригодное");
+
+        // 5. Обрыв данных посреди набора — ошибка разбора, а не «пустая настройка».
+        Assert(!ConfigSetCommand.TryDecode(encoded[..^3], out _, out _),
+            "обрезанная настройка разобрана как полная");
+        Assert(!ConfigSetCommand.TryDecode([], out _, out _), "пустые данные разобраны как настройка");
+
+        // 6. Ограничение значений: сервер применяет ближайшее допустимое и сообщает об отказе.
+        var wild = new TransferConfig { FrameRate = 200, TileSize = 77, ColorBits = 24, CursorRate = 0 };
+        var rejected = new List<ConfigRejection>();
+        wild.Clamp(rejected);
+        Assert(wild.FrameRate == TransferConfig.MaxFrameRate, "частота кадров не ограничена сверху");
+        Assert(wild.CursorRate == TransferConfig.MinCursorRate, "частота курсора не ограничена снизу");
+        Assert(wild.TileSize == 64, "непригодный размер тайла не заменён на 64");
+        Assert(wild.ColorBits == 32, "непригодная глубина цвета не заменена на 32");
+        Assert(rejected.Count == 4, $"ограничений {rejected.Count} вместо 4");
+
+        // 7. Действующая настройка: полный набор плюс список отказов — круговое кодирование.
+        var state = new ConfigStateCommand(wild, rejected);
+        Assert(ConfigStateCommand.TryDecode(state.GenerateData(), out var stateDecoded, out var stateError),
+            $"действующая настройка не разобрана: {stateError}");
+        Assert(stateDecoded!.Values.FrameRate == TransferConfig.MaxFrameRate,
+            "значение из действующей настройки не разобрано");
+        Assert(stateDecoded.Rejected.Count == rejected.Count, "список отказов потерян");
         return true;
     }
 

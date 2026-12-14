@@ -21,6 +21,13 @@ public sealed class CommandWriter
         _buffer.Advance(1);
     }
 
+    public void WriteUInt16(ushort value)
+    {
+        var span = _buffer.GetSpan(sizeof(ushort));
+        BinaryPrimitives.WriteUInt16LittleEndian(span, value);
+        _buffer.Advance(sizeof(ushort));
+    }
+
     public void WriteUInt32(uint value)
     {
         var span = _buffer.GetSpan(sizeof(uint));
@@ -31,6 +38,22 @@ public sealed class CommandWriter
     public void WriteBytes(ReadOnlySpan<byte> value)
     {
         WriteUInt32((uint)value.Length);
+        if (value.Length == 0)
+        {
+            return;
+        }
+
+        var span = _buffer.GetSpan(value.Length);
+        value.CopyTo(span);
+        _buffer.Advance(value.Length);
+    }
+
+    /// <summary>
+    /// Пишет байты как есть, без префикса длины. Нужно там, где длина блока уже задана
+    /// снаружи (например, поля настройки передают её отдельным байтом).
+    /// </summary>
+    public void WriteBytesRaw(ReadOnlySpan<byte> value)
+    {
         if (value.Length == 0)
         {
             return;
@@ -95,6 +118,33 @@ public ref struct CommandReader
 
         value = BinaryPrimitives.ReadUInt32LittleEndian(_data[_offset..]);
         _offset += sizeof(uint);
+        return true;
+    }
+
+    public bool TryReadUInt16(out ushort value)
+    {
+        if (Remaining < sizeof(ushort))
+        {
+            value = 0;
+            return false;
+        }
+
+        value = BinaryPrimitives.ReadUInt16LittleEndian(_data[_offset..]);
+        _offset += sizeof(ushort);
+        return true;
+    }
+
+    /// <summary>Читает ровно столько байт, сколько указано (для полей с длиной от писателя).</summary>
+    public bool TryReadRaw(int length, out ReadOnlySpan<byte> value)
+    {
+        value = default;
+        if (length < 0 || length > Remaining)
+        {
+            return false;
+        }
+
+        value = _data.Slice(_offset, length);
+        _offset += length;
         return true;
     }
 
