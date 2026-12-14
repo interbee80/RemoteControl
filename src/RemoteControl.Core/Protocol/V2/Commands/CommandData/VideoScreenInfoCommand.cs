@@ -6,7 +6,7 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 /// <summary>
 /// Геометрия потока видео (<see cref="Enums.CommandType.VideoScreenInfo"/>, сервер → клиент).
 /// Данные: <c>[u16 geometryId][u8 monitorIndex][u16 desktopKind]
-/// [u32 sourceX][u32 sourceY][u32 sourceWidth][u32 sourceHeight]
+/// [i32 sourceX][i32 sourceY][u32 sourceWidth][u32 sourceHeight]
 /// [u32 imageWidth][u32 imageHeight][f64 scale][u32 flags][строка desktopName]</c>.
 /// </summary>
 /// <remarks>
@@ -44,7 +44,7 @@ public sealed class VideoScreenInfoCommand : BaseCommandData
     /// <param name="geometryId">Номер поколения геометрии (0…65535).</param>
     /// <param name="monitorIndex">Индекс монитора или <see cref="AllMonitors"/>.</param>
     /// <param name="desktopKind">Какой рабочий стол захватывается.</param>
-    /// <param name="sourceX">Левая граница области на виртуальном рабочем столе.</param>
+    /// <param name="sourceX">Левая граница области на виртуальном рабочем столе; бывает отрицательной, если монитор стоит слева от основного.</param>
     /// <param name="sourceY">Верхняя граница области на виртуальном рабочем столе.</param>
     /// <param name="sourceWidth">Ширина области захвата в пикселях рабочего стола.</param>
     /// <param name="sourceHeight">Высота области захвата в пикселях рабочего стола.</param>
@@ -118,10 +118,6 @@ public sealed class VideoScreenInfoCommand : BaseCommandData
     /// <inheritdoc />
     protected override string? Validate()
     {
-        if (SourceX < 0 || SourceY < 0)
-        {
-            return "координаты области захвата не могут быть отрицательными";
-        }
 
         if (SourceWidth <= 0 || SourceHeight <= 0 || ImageWidth <= 0 || ImageHeight <= 0)
         {

@@ -52,6 +52,20 @@ public ref struct CommandReader
         return true;
     }
 
+    /// <summary>Читает знаковое 32-битное значение (i32).</summary>
+    public bool TryReadInt32(out int value)
+    {
+        if (Remaining < sizeof(int))
+        {
+            value = 0;
+            return false;
+        }
+
+        value = BinaryPrimitives.ReadInt32LittleEndian(_data[_offset..]);
+        _offset += sizeof(int);
+        return true;
+    }
+
     public bool TryReadUInt32(out uint value)
     {
         if (Remaining < sizeof(uint))

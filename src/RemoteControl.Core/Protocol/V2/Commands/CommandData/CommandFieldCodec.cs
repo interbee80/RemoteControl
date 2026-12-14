@@ -31,13 +31,12 @@ internal static class CommandFieldCodec
                 writer.WriteUInt32(asUInt32);
                 return;
 
-            case int asInt when asInt >= 0:
-                writer.WriteUInt32((uint)asInt);
-                return;
-
             case int asInt:
-                throw new InvalidOperationException(
-                    $"{command.GetType().Name}.{property.Name}: отрицательное значение {asInt} не кодируется.");
+                // int на проводе — знаковый i32: координаты виртуального рабочего стола бывают
+                // отрицательными (монитор слева или выше основного). Где значение обязано быть
+                // неотрицательным, это проверяет Validate() самой команды.
+                writer.WriteInt32(asInt);
+                return;
 
             case double asDouble:
                 writer.WriteDouble(asDouble);
@@ -140,19 +139,13 @@ internal static class CommandFieldCodec
 
                 case TypeCode.Int32:
                 {
-                    if (!reader.TryReadUInt32(out var value))
+                    if (!reader.TryReadInt32(out var value))
                     {
                         error = $"{name}: данных не хватило";
                         return false;
                     }
 
-                    if (value > int.MaxValue)
-                    {
-                        error = $"{name}: значение {value} больше допустимого";
-                        return false;
-                    }
-
-                    property.SetValue(command, (int)value);
+                    property.SetValue(command, value);
                     return true;
                 }
 

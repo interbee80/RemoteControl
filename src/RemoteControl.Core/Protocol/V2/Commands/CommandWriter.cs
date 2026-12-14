@@ -27,6 +27,15 @@ public sealed class CommandWriter
         _buffer.Advance(sizeof(ushort));
     }
 
+    /// <summary>Пишет знаковое 32-битное значение (i32): координаты виртуального стола бывают
+    /// отрицательными, если монитор стоит слева или выше основного.</summary>
+    public void WriteInt32(int value)
+    {
+        var span = _buffer.GetSpan(sizeof(int));
+        BinaryPrimitives.WriteInt32LittleEndian(span, value);
+        _buffer.Advance(sizeof(int));
+    }
+
     public void WriteUInt32(uint value)
     {
         var span = _buffer.GetSpan(sizeof(uint));

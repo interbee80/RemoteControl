@@ -1602,6 +1602,14 @@ public static class SelfTest
                Math.Abs(screenDecoded.Scale - 0.75) < 0.0001 && screenDecoded.DesktopName == "Winlogon",
             "геометрия восстановлена неверно");
 
+        // 1а. Монитор слева или выше основного: координаты области отрицательные и это норма.
+        var leftMonitor = new VideoScreenInfoCommand(4, 1, DesktopKind.Default,
+            -1920, -100, 1920, 1080, 1920, 1080, 1.0, "Default");
+        Assert(BaseCommandData.TryDecode<VideoScreenInfoCommand>(leftMonitor.GenerateData(), out var leftDecoded, out var leftError),
+            $"геометрия с отрицательными координатами не разобрана: {leftError}");
+        Assert(leftDecoded!.SourceX == -1920 && leftDecoded.SourceY == -100 && !leftDecoded.IsAllMonitors,
+            "отрицательные координаты области восстановлены неверно");
+
         // 2. Начало кадра.
         var begin = new VideoFrameBeginCommand(42, VideoFrameFlags.KeyFrame | VideoFrameFlags.GeometryChanged,
             3, 5, 123456);
@@ -1636,6 +1644,11 @@ public static class SelfTest
             "тайл восстановлен неверно");
         Assert(!BaseCommandData.TryDecode<VideoFrameTileCommand>(tileData[..(tileData.Length - 10)], out _, out _),
             "обрезанный тайл разобран как целый");
+        // Координаты тайла — внутри изображения, отрицательными быть не могут.
+        var negativeTile = tile.GenerateData();
+        BinaryPrimitives.WriteInt32LittleEndian(negativeTile.AsSpan(8), -64);
+        Assert(!BaseCommandData.TryDecode<VideoFrameTileCommand>(negativeTile, out _, out _),
+            "тайл с отрицательной координатой разобран");
 
         // 4. Запрос опорного кадра: данных нет, любой хвост — расширение, а не ошибка.
         var keyframe = new VideoKeyframeRequestCommand();
