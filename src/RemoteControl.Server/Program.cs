@@ -18,6 +18,13 @@ internal static class Program
     {
         try
         {
+            // Режим просмотра на новом протоколе: отдельный вход, потому что он не имеет
+            // отношения к службе, агенту и старому протоколу.
+            if (V2.V2ScreenServer.IsRequested(args))
+            {
+                return V2.V2ScreenServer.Run(args);
+            }
+
             return Run(args);
         }
         catch (Exception ex)

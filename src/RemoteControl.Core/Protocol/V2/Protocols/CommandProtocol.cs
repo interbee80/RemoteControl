@@ -276,6 +276,12 @@ public sealed class CommandProtocol : IProtocol
         return true;
     }
 
+    /// <summary>
+    /// Закрывает соединение, не дожидаясь цикла приёма: нужно, когда закрытие инициируется из
+    /// обработчика команды — то есть из самого цикла приёма.
+    /// </summary>
+    public void Close() => CloseInternal(null);
+
     private void CloseInternal(Exception? reason)
     {
         if (Interlocked.Exchange(ref _closed, 1) != 0)

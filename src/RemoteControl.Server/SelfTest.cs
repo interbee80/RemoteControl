@@ -65,6 +65,7 @@ public static class SelfTest
             ("Соединения данных v2: привязка по токену", TestDataConnections),
             ("Видео v2 по сокету: кадры, тайлы и сборка картинки", TestVideoStreaming),
             ("Обновление v2: заявка, куски и защита от двух клиентов", TestUpdateCoordinator),
+            ("Просмотр экрана v2: сквозной путь с живым захватом", TestV2ScreenStream),
         };
 
         foreach (var (name, body) in checks)
@@ -2178,6 +2179,177 @@ public static class SelfTest
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+    }
+
+    /// <summary>
+    /// Сквозной путь «просмотр экрана» по протоколу v2: сервер слушает порт, клиент входит по
+    /// паролю, открывает поток видео по токену и получает настоящие кадры с экрана этой машины.
+    /// Проверяется вся цепочка: TLS, вход, токен, привязка, захват, JPEG, приём и наложение.
+    /// </summary>
+    private static bool TestV2ScreenStream() => RunV2ScreenStreamAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunV2ScreenStreamAsync()
+    {
+        const string password = "v2-selftest-password";
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint!).Port;
+        probe.Stop();
+
+        // TLS поднимается только там, где сеансу доступно хранилище ключей Windows; иначе
+        // режим просмотра идёт по открытому каналу (то же поведение у самого сервера).
+        var certificate = V2.V2ScreenServer.TryCreateCertificate(out var certificateError);
+        if (certificate is null)
+        {
+            Console.WriteLine($"          [без шифрования] TLS недоступен: {certificateError}");
+        }
+
+        var server = new V2.V2ScreenServer(IPAddress.Loopback, port, certificate, PasswordHasher.Hash(password),
+            new VideoEncoderSettings { JpegQuality = 55, KeyFrameIntervalMs = 1000 }, frameRate: 10);
+        var serverTask = server.RunAsync(cts.Token);
+
+        CommandProtocol? control = null;
+        CommandProtocol? video = null;
+        try
+        {
+            control = await OpenViewConnectionAsync(port, cts.Token);
+            var loginReceived = new TaskCompletionSource<LoginResultCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            control.Recv += (type, data) =>
+            {
+                if (type == CommandType.LoginResult)
+                {
+                    BaseCommandData.TryDecode<LoginResultCommand>(data, out var result, out _);
+                    loginReceived.TrySetResult(result);
+                }
+            };
+
+            await control.Send(new LoginCommand(password), cts.Token);
+            var login = await loginReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(login?.IsSuccess == true, $"вход не выполнен: {login?.Status} {login?.Text}");
+            Assert(login!.Token.Length == BindCommand.TokenBytes, "токен сеанса не выдан");
+
+            video = await OpenViewConnectionAsync(port, cts.Token);
+            var bindReceived = new TaskCompletionSource<BindOkCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            video.Recv += (type, data) =>
+            {
+                if (type == CommandType.BindOk)
+                {
+                    BaseCommandData.TryDecode<BindOkCommand>(data, out var bindOk, out _);
+                    bindReceived.TrySetResult(bindOk);
+                }
+            };
+
+            await video.Send(new BindCommand(DataStreamKind.Video, login.Token), cts.Token);
+            var bind = await bindReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(bind?.IsSuccess == true, $"привязка видео не выполнена: {bind?.Status} {bind?.Reason}");
+
+            // Приём настоящих кадров: геометрия, начало кадра, тайлы.
+            using var receiver = new VideoFrameReceiver();
+            var firstFrame = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            video.Recv += (type, data) =>
+            {
+                switch (type)
+                {
+                    case CommandType.VideoScreenInfo:
+                        if (BaseCommandData.TryDecode<VideoScreenInfoCommand>(data, out var screen, out _) &&
+                            screen is not null)
+                        {
+                            receiver.ApplyGeometry(screen);
+                        }
+
+                        break;
+
+                    case CommandType.VideoFrameBegin:
+                        if (BaseCommandData.TryDecode<VideoFrameBeginCommand>(data, out var begin, out _) &&
+                            begin is not null)
+                        {
+                            receiver.ApplyBegin(begin);
+                        }
+
+                        break;
+
+                    case CommandType.VideoFrameTile:
+                        if (BaseCommandData.TryDecode<VideoFrameTileCommand>(data, out var tile, out _) &&
+                            tile is not null)
+                        {
+                            receiver.ApplyTile(tile);
+                            if (receiver.LastCompleteFrameId >= 1)
+                            {
+                                firstFrame.TrySetResult(true);
+                            }
+                        }
+
+                        break;
+                }
+            };
+
+            Assert(await firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(40), cts.Token),
+                "первый кадр не собран за 40 секунд");
+            Assert(receiver.Width > 0 && receiver.Height > 0, "геометрия экрана не пришла");
+            Assert(receiver.TilesApplied > 0, "ни один тайл не применён");
+            Assert(receiver.Pixels.Length >= receiver.Stride * receiver.Height, "буфер кадра не заполнен");
+
+            // Второй кадр должен прийти после изменений на экране или по таймеру опорного кадра.
+            var nextVersion = receiver.Version;
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (receiver.Version == nextVersion && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50, cts.Token);
+            }
+
+            Assert(receiver.Version != nextVersion, "экран обновляется, но новых кадров нет");
+            return true;
+        }
+        finally
+        {
+            if (video is not null)
+            {
+                await video.DisposeAsync();
+            }
+
+            if (control is not null)
+            {
+                await control.DisposeAsync();
+            }
+
+            certificate?.Dispose();
+            await cts.CancelAsync();
+            await Task.WhenAny(serverTask, Task.Delay(3000));
+        }
+    }
+
+    private static async Task<CommandProtocol> OpenViewConnectionAsync(int port, CancellationToken cancellationToken)
+    {
+        // Сначала пробуем TLS, как настоящий клиент; если сервер поднят без шифрования
+        // (нет доступа к хранилищу ключей), подключаемся открытым каналом.
+        try
+        {
+            var secure = new TcpClient { NoDelay = true };
+            await secure.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
+            var ssl = new System.Net.Security.SslStream(secure.GetStream(), leaveInnerStreamOpen: false,
+                (_, _, _, _) => true);
+            await ssl.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions
+            {
+                TargetHost = "localhost",
+            }, cancellationToken);
+
+            var secureProtocol = new CommandProtocol();
+            await secureProtocol.Init(ssl, cancellationToken);
+            return secureProtocol;
+        }
+        catch (Exception ex) when (ex is System.Security.Authentication.AuthenticationException
+                                       or System.IO.IOException or System.Security.Cryptography.CryptographicException)
+        {
+            var plain = new TcpClient { NoDelay = true };
+            await plain.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
+            var protocol = new CommandProtocol();
+            await protocol.Init(plain.GetStream(), cancellationToken);
+            return protocol;
         }
     }
 

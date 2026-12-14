@@ -1,0 +1,233 @@
+using System.IO;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Protocol.V2.Commands.CommandData;
+using RemoteControl.Core.Protocol.V2.Enums;
+using RemoteControl.Core.Protocol.V2.Extensions;
+using RemoteControl.Core.Protocol.V2.Protocols;
+using RemoteControl.Core.Video.V2;
+
+namespace RemoteControl.Client.V2;
+
+/// <summary>
+/// Сеанс просмотра экрана по протоколу v2: вход по паролю на управляющем соединении, привязка
+/// потока видео по токену и приём кадров в буфер.
+/// </summary>
+/// <remarks>
+/// Ровно тот путь, что описан в протоколе: пароль передаётся один раз, дальше соединение
+/// данных открывается токеном. Кадры принимает <see cref="VideoFrameReceiver"/> — он же
+/// отбрасывает чужую геометрию и устаревшие кадры.
+/// </remarks>
+public sealed class V2ViewSession : IAsyncDisposable
+{
+    private readonly CommandProtocol _control;
+    private readonly CommandProtocol _video;
+    private readonly CancellationTokenSource _cts = new();
+
+    private V2ViewSession(CommandProtocol control, CommandProtocol video)
+    {
+        _control = control;
+        _video = video;
+        _video.Recv += OnVideoCommand;
+    }
+
+    /// <summary>Приёмник кадров: буфер пикселей и номер версии для перерисовки.</summary>
+    public VideoFrameReceiver Receiver { get; } = new();
+
+    /// <summary>Описание экрана, последнее полученное от сервера.</summary>
+    public VideoScreenInfoCommand? Screen { get; private set; }
+
+    /// <summary>Геометрия изменилась — окну нужно пересоздать битмап.</summary>
+    public event Action<VideoScreenInfoCommand>? ScreenChanged;
+
+    /// <summary>Соединение закрыто.</summary>
+    public event Action<string>? Closed;
+
+    /// <summary>
+    /// Подключается к серверу просмотра: вход, токен, привязка видео.
+    /// Возвращает готовый сеанс или причину отказа.
+    /// </summary>
+    public static async Task<(V2ViewSession? Session, string? Error)> ConnectAsync(string host, int port,
+        string password, CancellationToken cancellationToken)
+    {
+        CommandProtocol? control = null;
+        CommandProtocol? video = null;
+
+        try
+        {
+            control = await OpenAsync(host, port, cancellationToken).ConfigureAwait(false);
+
+            var loginResult = new TaskCompletionSource<LoginResultCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            control.Recv += (type, data) =>
+            {
+                if (type == CommandType.LoginResult)
+                {
+                    BaseCommandData.TryDecode<LoginResultCommand>(data, out var result, out _);
+                    loginResult.TrySetResult(result);
+                }
+            };
+
+            await control.Send(new LoginCommand(password), cancellationToken).ConfigureAwait(false);
+            var result = await loginResult.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken)
+                .ConfigureAwait(false);
+
+            if (result is null || !result.IsSuccess)
+            {
+                return (null, result is null
+                    ? "сервер не ответил на вход"
+                    : $"вход отклонён: {result.Status}" +
+                      (string.IsNullOrEmpty(result.Text) ? string.Empty : $" — {result.Text}"));
+            }
+
+            video = await OpenAsync(host, port, cancellationToken).ConfigureAwait(false);
+
+            var bindResult = new TaskCompletionSource<BindOkCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            video.Recv += (type, data) =>
+            {
+                if (type == CommandType.BindOk)
+                {
+                    BaseCommandData.TryDecode<BindOkCommand>(data, out var bindOk, out _);
+                    bindResult.TrySetResult(bindOk);
+                }
+            };
+
+            await video.Send(new BindCommand(DataStreamKind.Video, result.Token), cancellationToken)
+                .ConfigureAwait(false);
+            var bind = await bindResult.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken)
+                .ConfigureAwait(false);
+
+            if (bind is null || !bind.IsSuccess)
+            {
+                return (null, bind is null
+                    ? "сервер не ответил на привязку потока"
+                    : $"привязка отклонена: {bind.Status}" +
+                      (string.IsNullOrEmpty(bind.Reason) ? string.Empty : $" — {bind.Reason}"));
+            }
+
+            var session = new V2ViewSession(control, video);
+            control.Closed += (_, reason) => session.RaiseClosed(
+                reason is null ? "управляющее соединение закрыто" : $"управляющее соединение: {reason.Message}");
+            video.Closed += (_, reason) => session.RaiseClosed(
+                reason is null ? "видеопоток закрыт" : $"видеопоток: {reason.Message}");
+            return (session, null);
+        }
+        catch (Exception ex)
+        {
+            if (video is not null)
+            {
+                await video.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (control is not null)
+            {
+                await control.DisposeAsync().ConfigureAwait(false);
+            }
+
+            return (null, $"{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Просит опорный кадр (если картинка разошлась).</summary>
+    public Task RequestKeyframeAsync(CancellationToken cancellationToken)
+        => _video.Send(new VideoKeyframeRequestCommand(), cancellationToken);
+
+    private void OnVideoCommand(CommandType type, byte[] data)
+    {
+        switch (type)
+        {
+            case CommandType.VideoScreenInfo:
+                if (BaseCommandData.TryDecode<VideoScreenInfoCommand>(data, out var screen, out var screenError) &&
+                    screen is not null)
+                {
+                    Screen = screen;
+                    Receiver.ApplyGeometry(screen);
+                    ScreenChanged?.Invoke(screen);
+                }
+                else
+                {
+                    Log.Warn($"Геометрия экрана не разобрана: {screenError}", nameof(V2ViewSession));
+                }
+
+                break;
+
+            case CommandType.VideoFrameBegin:
+                if (BaseCommandData.TryDecode<VideoFrameBeginCommand>(data, out var begin, out _) && begin is not null)
+                {
+                    Receiver.ApplyBegin(begin);
+                }
+
+                break;
+
+            case CommandType.VideoFrameTile:
+                if (BaseCommandData.TryDecode<VideoFrameTileCommand>(data, out var tile, out _) && tile is not null)
+                {
+                    Receiver.ApplyTile(tile);
+                }
+
+                break;
+        }
+    }
+
+    private void RaiseClosed(string reason) => Closed?.Invoke(reason);
+
+    /// <summary>
+    /// Открывает соединение: сначала пробует TLS, а если сервер поднят без шифрования (в
+    /// ограниченном сеансе нет доступа к хранилищу ключей Windows), подключается открытым
+    /// каналом. Режим канала пишется в журнал.
+    /// </summary>
+    private static async Task<CommandProtocol> OpenAsync(string host, int port,
+        CancellationToken cancellationToken)
+    {
+        var secure = new TcpClient { NoDelay = true };
+        try
+        {
+            await secure.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+            secure.ReceiveBufferSize = 512 * 1024;
+            secure.SendBufferSize = 512 * 1024;
+
+            var ssl = new SslStream(secure.GetStream(), leaveInnerStreamOpen: false,
+                (_, _, _, _) => true); // сертификат не проверяем: вход проверяется паролем (как в v1)
+            await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = host,
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+            }, cancellationToken).ConfigureAwait(false);
+
+            var secureProtocol = new CommandProtocol();
+            await secureProtocol.Init(ssl, cancellationToken).ConfigureAwait(false);
+            Log.Info("Режим просмотра: канал TLS", nameof(V2ViewSession));
+            return secureProtocol;
+        }
+        catch (Exception ex) when (ex is AuthenticationException or IOException or CryptographicException)
+        {
+            secure.Dispose();
+            Log.Warn($"Режим просмотра: TLS не поднялся ({ex.Message}), подключаюсь без шифрования",
+                nameof(V2ViewSession));
+
+            var plain = new TcpClient { NoDelay = true };
+            await plain.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+            plain.ReceiveBufferSize = 512 * 1024;
+            plain.SendBufferSize = 512 * 1024;
+
+            var protocol = new CommandProtocol();
+            await protocol.Init(plain.GetStream(), cancellationToken).ConfigureAwait(false);
+            return protocol;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _cts.Cancel();
+        await _video.DisposeAsync().ConfigureAwait(false);
+        await _control.DisposeAsync().ConfigureAwait(false);
+        Receiver.Dispose();
+        _cts.Dispose();
+    }
+}

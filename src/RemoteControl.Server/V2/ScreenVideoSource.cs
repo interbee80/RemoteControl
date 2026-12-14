@@ -1,0 +1,98 @@
+using System.Drawing;
+using RemoteControl.Core.Protocol.V2.Commands.CommandData;
+using RemoteControl.Core.Protocol.V2.Enums;
+using RemoteControl.Core.Protocol.V1;
+using RemoteControl.Core.Video;
+#pragma warning disable CS0618 // ScreenInfoDto из v1: геометрия экрана живёт там же, где захват
+
+namespace RemoteControl.Server.V2;
+
+/// <summary>
+/// Источник кадров для потока видео: реальный захват экрана, приведённый к геометрии v2.
+/// </summary>
+/// <remarks>
+/// Захват переиспользует v1 (`ScreenGrabber`): GDI BitBlt, масштаб, рисование курсора и
+/// работа с защищённым рабочим столом уже отлажены. Здесь только перевод геометрии в
+/// <see cref="VideoScreenInfoCommand"/> и отслеживание смены этой геометрии.
+/// </remarks>
+public sealed class ScreenVideoSource : IDisposable
+{
+    private readonly ScreenGrabber _grabber = new();
+    private readonly bool _captureAllMonitors;
+    private readonly double _scale;
+    private readonly bool _drawCursor;
+
+    private ushort _geometryId;
+    private ScreenInfoDto? _lastInfo;
+    private Rectangle _lastCapture;
+
+    /// <param name="captureAllMonitors">Захватывать весь виртуальный стол (все мониторы).</param>
+    /// <param name="scale">Масштаб изображения (1.0 — без масштабирования).</param>
+    /// <param name="drawCursor">Рисовать ли курсор внутри картинки.</param>
+    public ScreenVideoSource(bool captureAllMonitors = true, double scale = 1.0, bool drawCursor = false)
+    {
+        _captureAllMonitors = captureAllMonitors;
+        _scale = Math.Clamp(scale, 0.25, 1.0);
+        _drawCursor = drawCursor;
+    }
+
+    /// <summary>Описание экрана для текущих настроек — до первого захвата.</summary>
+    public VideoScreenInfoCommand DescribeScreen()
+    {
+        var info = ScreenInfoProvider.Query(_captureAllMonitors);
+        var capture = ScreenInfoProvider.CaptureRectangle(info);
+        var width = Math.Max(1, (int)Math.Round(capture.Width * _scale));
+        var height = Math.Max(1, (int)Math.Round(capture.Height * _scale));
+
+        return new VideoScreenInfoCommand(_geometryId, VideoScreenInfoCommand.AllMonitors,
+            ToDesktopKind(info), capture.X, capture.Y, capture.Width, capture.Height,
+            width, height, _scale, info.DesktopName);
+    }
+
+    /// <summary>
+    /// Снимает кадр. Возвращает <c>true</c>, если геометрия изменилась — тогда вызывающий
+    /// обязан отправить новое описание экрана и опорный кадр.
+    /// </summary>
+    public bool TryCapture(out FrameBuffer? frame, out string error)
+    {
+        frame = null;
+        error = string.Empty;
+
+        var info = ScreenInfoProvider.Query(_captureAllMonitors);
+        var capture = ScreenInfoProvider.CaptureRectangle(info);
+        var geometryChanged = _lastInfo is null || !ScreenInfoProvider.IsSameGeometry(_lastInfo, info) ||
+                              _lastCapture != capture;
+
+        if (geometryChanged)
+        {
+            _lastInfo = info;
+            _lastCapture = capture;
+            _geometryId++;
+        }
+
+        if (!_grabber.Capture(capture, _scale, _drawCursor, out _, out error))
+        {
+            return geometryChanged;
+        }
+
+        frame = _grabber.Scaled ?? _grabber.Native;
+        return geometryChanged;
+    }
+
+    /// <summary>Номер поколения геометрии, к которому относится последний кадр.</summary>
+    public ushort GeometryId => _geometryId;
+
+    private static DesktopKind ToDesktopKind(ScreenInfoDto info)
+    {
+        if (!info.IsSecureDesktop)
+        {
+            return DesktopKind.Default;
+        }
+
+        return string.Equals(info.DesktopName, "Winlogon", StringComparison.OrdinalIgnoreCase)
+            ? DesktopKind.LogonScreen
+            : DesktopKind.SecureUac;
+    }
+
+    public void Dispose() => _grabber.Dispose();
+}
