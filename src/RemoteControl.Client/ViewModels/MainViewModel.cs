@@ -6,7 +6,7 @@ using RemoteControl.Client.Services;
 using RemoteControl.Client.Views;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol.V1;
-#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
+#pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
 namespace RemoteControl.Client.ViewModels;
 

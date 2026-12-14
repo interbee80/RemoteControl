@@ -147,6 +147,13 @@ public sealed class V2ScreenSession : IAsyncDisposable
             return;
         }
 
+        if (_bound)
+        {
+            await _protocol.Send(new BindOkCommand(BindStatus.AlreadyBound,
+                "поток уже привязан на этом соединении"), _cts.Token).ConfigureAwait(false);
+            return;
+        }
+
         if (command.StreamKind != DataStreamKind.Video)
         {
             await _protocol.Send(new BindOkCommand(BindStatus.UnknownStream,

@@ -95,7 +95,7 @@ public static class UpdateApplier
 
     /// <summary>
     /// Принять пакет из файла — путь протокола v2: он складывает пакет кусками в файл и
-    /// передаёт его сюда. Дальше всё как у v1: манифест, проверка версии, распаковка и
+    /// передаёт его сюда. Дальше: манифест, проверка версии, распаковка и
     /// контрольные суммы файлов.
     /// </summary>
     public static bool TryStageFromFile(string packagePath, string currentVersion,

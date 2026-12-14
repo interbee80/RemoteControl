@@ -3,7 +3,7 @@ using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Video;
-#pragma warning disable CS0618 // ScreenInfoDto из v1: геометрия экрана живёт там же, где захват
+#pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
 namespace RemoteControl.Server.V2;
 
@@ -11,7 +11,7 @@ namespace RemoteControl.Server.V2;
 /// Источник кадров для потока видео: реальный захват экрана, приведённый к геометрии v2.
 /// </summary>
 /// <remarks>
-/// Захват переиспользует v1 (`ScreenGrabber`): GDI BitBlt, масштаб, рисование курсора и
+/// Захват переиспользует готовый `ScreenGrabber` того же ядра: GDI BitBlt, масштаб, курсор и
 /// работа с защищённым рабочим столом уже отлажены. Здесь только перевод геометрии в
 /// <see cref="VideoScreenInfoCommand"/> и отслеживание смены этой геометрии.
 /// </remarks>

@@ -18,7 +18,7 @@ using RemoteControl.Core.Security;
 using RemoteControl.Core.Update.V2;
 using RemoteControl.Core.Video;
 using RemoteControl.Core.Video.V2;
-#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
+#pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
 using RemoteControl.Server.Update;
 
@@ -350,7 +350,7 @@ public static class SelfTest
             var pixels = (uint*)buffer.Bits;
             for (var i = 0; i < 320 * 200; i++)
             {
-                pixels[i] = (uint)(0xFF000000 | ((i % 256) << 16) | (((i / 3) % 256) << 8) | (i % 251));
+                pixels[i] = 0xFF000000u | ((uint)(i % 256) << 16) | ((uint)((i / 3) % 256) << 8) | (uint)(i % 251);
             }
         }
 
@@ -755,7 +755,7 @@ public static class SelfTest
                 "пакет не распаковывается: " + extractError);
 
             // Тот же пакет проходит путь протокола v2: заявка, куски, подтверждение — и попадает
-            // в тот же пайп переустановки, что у v1.
+            // в тот же локальный пайп переустановки.
             var updatesRoot = Path.Combine(root, "updates");
             using (var coordinator = new UpdateCoordinator(Path.Combine(root, "staging"), TimeSpan.FromSeconds(30)))
             {
@@ -2048,7 +2048,7 @@ public static class SelfTest
     private static unsafe void FillFrameBuffer(FrameBuffer buffer, byte b, byte g, byte r)
     {
         var pixels = (uint*)buffer.Bits;
-        var value = (uint)(0xFF000000 | (r << 16) | (g << 8) | b);
+        var value = 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | b;
         for (var i = 0; i < buffer.Width * buffer.Height; i++)
         {
             pixels[i] = value;
@@ -2058,7 +2058,7 @@ public static class SelfTest
     private static unsafe void FillFrameRect(FrameBuffer buffer, Rectangle rect, byte b, byte g, byte r)
     {
         var pixels = (uint*)buffer.Bits;
-        var value = (uint)(0xFF000000 | (r << 16) | (g << 8) | b);
+        var value = 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | b;
         var stride = buffer.Stride / 4;
         for (var y = rect.Top; y < rect.Bottom; y++)
         {

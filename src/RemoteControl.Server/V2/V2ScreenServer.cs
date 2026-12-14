@@ -21,7 +21,7 @@ namespace RemoteControl.Server.V2;
 /// <para>
 /// Запуск из консоли: <c>RemoteControl.Server.exe --v2-screen --password «пароль» [--port 7443]</c>.
 /// Сертификат создаётся самоподписанный в памяти: клиент проверяет вход по паролю, а не
-/// сертификат (так же, как в v1).
+/// сертификат: клиент проверяет вход по паролю, а не сертификат.
 /// </para>
 /// </remarks>
 public sealed class V2ScreenServer

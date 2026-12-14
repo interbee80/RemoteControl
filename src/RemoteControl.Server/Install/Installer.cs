@@ -7,7 +7,7 @@ using RemoteControl.Core.Util;
 using RemoteControl.Core.Win32;
 using RemoteControl.Server.Config;
 using RemoteControl.Server.Service;
-#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
+#pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
 namespace RemoteControl.Server.Install;
 
