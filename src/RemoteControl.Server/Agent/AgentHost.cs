@@ -6,11 +6,12 @@ using RemoteControl.Core.Audio;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Devices;
 using RemoteControl.Core.Input;
-using RemoteControl.Core.Protocol;
+using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Util;
 using RemoteControl.Core.Video;
 using RemoteControl.Core.Win32;
 using RemoteControl.Server.AgentIpc;
+#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Server.Agent;
 

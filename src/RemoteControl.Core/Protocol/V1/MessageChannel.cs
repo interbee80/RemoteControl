@@ -1,9 +1,16 @@
 using System.Buffers.Binary;
 using RemoteControl.Core.Diagnostics;
 
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>Один кадр протокола.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class RcMessage
 {
     public RcMessage(MessageType type, byte[] payload, FrameFlags flags = FrameFlags.None)
@@ -26,6 +33,7 @@ public sealed class RcMessage
 /// Кадрирование поверх любого Stream (NetworkStream поверх SslStream).
 /// Заголовок 8 байт: версия, флаги, тип (LE16), длина (LE32).
 /// </summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class MessageChannel
 {
     public const int HeaderSize = 8;

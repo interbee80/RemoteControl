@@ -1,9 +1,16 @@
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>
 /// Типы сообщений протокола RemoteControl v1.
 /// Кадр на проводе: [1 байт версия][1 байт флаги][2 байта тип (LE)][4 байта длина (LE)][payload].
 /// </summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public enum MessageType : ushort
 {
     None = 0x0000,
@@ -38,6 +45,7 @@ public enum MessageType : ushort
 
 /// <summary>Флаги кадра.</summary>
 [Flags]
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public enum FrameFlags : byte
 {
     None = 0,
@@ -50,6 +58,7 @@ public enum FrameFlags : byte
 }
 
 /// <summary>Имена методов RPC (Request/Response) и событий (Event).</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class RpcMethods
 {
     // --- видео и качество картинки ---
@@ -93,6 +102,7 @@ public static class RpcMethods
 }
 
 /// <summary>Имена событий, отправляемых сервером клиенту (MessageType.Event).</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class RpcEvents
 {
     public const string Notification = "notify";
@@ -106,6 +116,7 @@ public static class RpcEvents
 }
 
 /// <summary>Коды причин отключения.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class DisconnectCodes
 {
     public const string Normal = "normal";

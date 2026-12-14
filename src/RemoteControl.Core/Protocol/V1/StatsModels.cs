@@ -1,6 +1,13 @@
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>Статистика одного подключённого сеанса (для панели диагностики клиента).</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class SessionStatisticsDto
 {
     public string SessionId { get; set; } = string.Empty;
@@ -19,6 +26,7 @@ public sealed class SessionStatisticsDto
 }
 
 /// <summary>Сводная статистика сервера (RPC stats.get).</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class ServerStatsDto
 {
     public List<SessionStatisticsDto> Sessions { get; set; } = [];

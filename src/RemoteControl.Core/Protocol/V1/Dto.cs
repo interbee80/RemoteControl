@@ -1,6 +1,13 @@
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>Способы входа, которые понимает сервер. Все три — без сертификатов.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class AuthModes
 {
     /// <summary>Пароль сервера, заданный при установке (или сгенерированный установщиком).</summary>
@@ -20,6 +27,7 @@ public static class AuthModes
 /// и зависят от политики (файл-ключ) или роли пользователя.
 /// </summary>
 [Flags]
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public enum Permissions
 {
     None = 0,
@@ -43,6 +51,7 @@ public enum Permissions
 }
 
 /// <summary>Запрос клиента на подключение.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class ClientHelloDto
 {
     public int ProtocolVersion { get; set; } = RcJson.ProtocolVersion;
@@ -67,6 +76,7 @@ public sealed class ClientHelloDto
 }
 
 /// <summary>Сериализуемый набор прав (для .rckey и конфигурации).</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class PermissionSet
 {
     public Permissions Permissions { get; set; } = Permissions.Operator;
@@ -81,6 +91,7 @@ public sealed class PermissionSet
 }
 
 /// <summary>Ответ сервера на подключение.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class ServerHelloDto
 {
     public int ProtocolVersion { get; set; } = RcJson.ProtocolVersion;
@@ -107,6 +118,7 @@ public sealed class ServerHelloDto
     public string? ServerTimeUtc { get; set; }
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class RpcRequestDto
 {
     public int Id { get; set; }
@@ -114,6 +126,7 @@ public sealed class RpcRequestDto
     public System.Text.Json.JsonElement? Payload { get; set; }
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class RpcResponseDto
 {
     public int Id { get; set; }
@@ -122,12 +135,14 @@ public sealed class RpcResponseDto
     public System.Text.Json.JsonElement? Payload { get; set; }
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class RpcEventDto
 {
     public string Name { get; set; } = string.Empty;
     public System.Text.Json.JsonElement? Payload { get; set; }
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class DisconnectDto
 {
     public string Code { get; set; } = DisconnectCodes.Normal;
@@ -135,12 +150,14 @@ public sealed class DisconnectDto
     public bool RetryAllowed { get; set; }
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class PingDto
 {
     public long Ticks { get; set; }
     public long UtcUnixMs { get; set; }
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class NotificationDto
 {
     public string Level { get; set; } = "info";

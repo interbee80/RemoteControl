@@ -2,9 +2,10 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
-using RemoteControl.Core.Protocol;
+using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Security;
 using RemoteControl.Core.Video;
+#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Server;
 
@@ -480,7 +481,7 @@ public static class SelfTest
         using (var raw = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
         {
             const string nonce = "selftest-nonce-42";
-            var request = Core.Protocol.RcJson.Serialize(new Core.Discovery.DiscoveryRequestDto
+            var request = Core.Protocol.V1.RcJson.Serialize(new Core.Discovery.DiscoveryRequestDto
             {
                 Nonce = nonce,
                 ClientName = "raw-selftest",
@@ -489,7 +490,7 @@ public static class SelfTest
             raw.Send(request, request.Length, new IPEndPoint(IPAddress.Loopback, port));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             var received = raw.ReceiveAsync(timeout.Token).GetAwaiter().GetResult();
-            var response = Core.Protocol.RcJson.Deserialize<Core.Discovery.DiscoveryResponseDto>(received.Buffer);
+            var response = Core.Protocol.V1.RcJson.Deserialize<Core.Discovery.DiscoveryResponseDto>(received.Buffer);
             Assert(response is not null, "ответ не разобран");
             Assert(response!.Nonce == nonce, $"сервер вернул чужой nonce: «{response.Nonce}»");
             Assert(response.Magic == Core.Discovery.DiscoveryProtocol.Magic, "неверная метка протокола");
@@ -512,7 +513,7 @@ public static class SelfTest
             Assert(!gotAnswer, "сервер ответил на мусорный датаграмм");
 
             // 4. Ограничение частоты: пачка запросов должна частично отклоняться.
-            var burst = Core.Protocol.RcJson.Serialize(new Core.Discovery.DiscoveryRequestDto { Nonce = "burst" });
+            var burst = Core.Protocol.V1.RcJson.Serialize(new Core.Discovery.DiscoveryRequestDto { Nonce = "burst" });
             for (var i = 0; i < 12; i++)
             {
                 raw.Send(burst, burst.Length, new IPEndPoint(IPAddress.Loopback, port));
@@ -815,12 +816,12 @@ public static class SelfTest
         var rightPipe = new MemoryPipe { Peer = leftPipe };
         leftPipe.Peer = rightPipe;
 
-        var left = new Core.Protocol.MessageChannel(leftPipe);
-        var right = new Core.Protocol.MessageChannel(rightPipe);
+        var left = new Core.Protocol.V1.MessageChannel(leftPipe);
+        var right = new Core.Protocol.V1.MessageChannel(rightPipe);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var failures = new List<string>();
 
-        Task RunSide(Core.Protocol.MessageChannel sender, Core.Protocol.MessageChannel receiver, string name)
+        Task RunSide(Core.Protocol.V1.MessageChannel sender, Core.Protocol.V1.MessageChannel receiver, string name)
             => Task.Run(async () =>
             {
                 var received = 0;

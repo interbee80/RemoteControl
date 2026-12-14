@@ -3,7 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using RemoteControl.Client.Models;
 using RemoteControl.Client.Services;
-using RemoteControl.Core.Protocol;
+using RemoteControl.Core.Protocol.V1;
+#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Client.Views;
 

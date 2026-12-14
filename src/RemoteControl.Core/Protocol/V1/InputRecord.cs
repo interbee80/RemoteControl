@@ -1,9 +1,16 @@
 using System.Buffers.Binary;
 using RemoteControl.Core.Util;
 
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>Вид события ввода. Все события — фиксированные записи по 16 байт.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public enum InputKind : byte
 {
     None = 0,
@@ -16,6 +23,7 @@ public enum InputKind : byte
 }
 
 [Flags]
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public enum InputFlags : byte
 {
     None = 0,
@@ -101,6 +109,7 @@ public readonly struct InputRecord
 }
 
 /// <summary>Кодирование и разбор пакета событий ввода (без выделения памяти на запись).</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class InputPacket
 {
     public static void Encode(PooledBufferWriter writer, ReadOnlySpan<InputRecord> records)

@@ -2,8 +2,15 @@ using System.Threading.Channels;
 using System.Text.Json;
 using RemoteControl.Core.Diagnostics;
 
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
 
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
+
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class RpcException : Exception
 {
     public RpcException(string method, string error) : base($"RPC «{method}»: {error}") => Method = method;
@@ -15,6 +22,7 @@ public sealed class RpcException : Exception
 /// Сессия протокола поверх <see cref="MessageChannel"/>: насос приёма, обработка ping/pong,
 /// запрос-ответ (RPC) и очередь «горячих» кадров, чтобы видео не тормозило управление.
 /// </summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class RcConnection : IAsyncDisposable
 {
     private readonly MessageChannel _channel;

@@ -1,6 +1,13 @@
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>Сведения об устройстве ввода (только чтение — для диагностики и списка).</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class DeviceInfoDto
 {
     public string InstanceId { get; set; } = string.Empty;
@@ -25,6 +32,7 @@ public sealed class DeviceInfoDto
 /// Состояние устройств ввода. Только сведения: приложение их не отключает —
 /// аппаратная блокировка мыши и клавиатуры из проекта убрана как слишком опасная.
 /// </summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class DeviceStateDto
 {
     public List<DeviceInfoDto> Keyboards { get; set; } = [];

@@ -1,9 +1,16 @@
 using System.Buffers.Binary;
 using RemoteControl.Core.Util;
 
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>Направление звукового потока.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public enum AudioDirection : byte
 {
     /// <summary>Сервер → клиент: системный звук компьютера (WASAPI loopback).</summary>
@@ -13,6 +20,7 @@ public enum AudioDirection : byte
     ClientToServer = 1,
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class AudioCodecs
 {
     public const string Pcm16 = "pcm16";
@@ -23,6 +31,7 @@ public static class AudioCodecs
 }
 
 /// <summary>Звуковое устройство сервера.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class AudioDeviceDto
 {
     public string Id { get; set; } = string.Empty;
@@ -34,6 +43,7 @@ public sealed class AudioDeviceDto
 }
 
 /// <summary>Настройки звука сеанса.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class AudioOptionsDto
 {
     public bool SystemAudioToClient { get; set; } = true;
@@ -76,6 +86,7 @@ public sealed class AudioOptionsDto
 }
 
 /// <summary>Бинарный звуковой кадр: 16-байтовый заголовок + данные.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class AudioFramePacket
 {
     /// <summary>Заголовок: direction(1) codec(1) channels(1) reserved(1) sampleRate(4) reserved(4) sequence(8).</summary>
@@ -131,6 +142,7 @@ public static class AudioFramePacket
     }
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class AudioStateDto
 {
     public bool SystemAudioActive { get; set; }

@@ -23,6 +23,7 @@
     <File Path="docs/ARCHITECTURE.md" />
     <File Path="docs/SECURITY.md" />
     <File Path="docs/PROTOCOL.md" />
+    <File Path="docs/legacy/PROTOCOL-v1.md" />
     <File Path="docs/DEPLOYMENT.md" />
   </Folder>
 

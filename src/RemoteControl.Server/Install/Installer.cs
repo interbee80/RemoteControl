@@ -1,12 +1,13 @@
 using System.Text;
 using RemoteControl.Core.Diagnostics;
-using RemoteControl.Core.Protocol;
+using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Security;
 using RemoteControl.Core.Transport;
 using RemoteControl.Core.Util;
 using RemoteControl.Core.Win32;
 using RemoteControl.Server.Config;
 using RemoteControl.Server.Service;
+#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Server.Install;
 

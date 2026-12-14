@@ -1,8 +1,15 @@
 using RemoteControl.Core.Util;
 
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>Описание одного монитора в координатах виртуального рабочего стола.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class MonitorDto
 {
     public int Index { get; set; }
@@ -19,6 +26,7 @@ public sealed class MonitorDto
 }
 
 /// <summary>Сведения об экране сервера и текущем рабочем столе.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class ScreenInfoDto
 {
     public int VirtualX { get; set; }
@@ -58,6 +66,7 @@ public sealed class ScreenInfoDto
 }
 
 /// <summary>Настройки качества передаваемой картинки.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class QualityProfileDto
 {
     public string Preset { get; set; } = QualityPresets.Balanced;
@@ -171,6 +180,7 @@ public sealed class QualityProfileDto
     };
 }
 
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class QualityPresets
 {
     public const string Low = "low";
@@ -202,6 +212,7 @@ public readonly struct EncodedTile(int x, int y, int width, int height, byte[] d
 /// Бинарный кадр видео: заголовок + набор JPEG-прямоугольников.
 /// Прямоугольники заданы в координатах уже масштабированного изображения.
 /// </summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class VideoFramePacket
 {
     public const int HeaderBytes = 44;

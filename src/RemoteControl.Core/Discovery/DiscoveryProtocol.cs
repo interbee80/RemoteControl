@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Serialization;
+#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Core.Discovery;
 
@@ -64,7 +65,7 @@ public sealed class DiscoveryResponseDto
     public int Port { get; set; } = Util.RcPaths.DefaultPort;
 
     public string ServerVersion { get; set; } = string.Empty;
-    public int ProtocolVersion { get; set; } = Protocol.RcJson.ProtocolVersion;
+    public int ProtocolVersion { get; set; } = Protocol.V1.RcJson.ProtocolVersion;
     public string OsVersion { get; set; } = string.Empty;
 
     /// <summary>Способы входа, разрешённые сервером (пароль / файл-ключ / учётная запись ПК).</summary>
@@ -114,9 +115,9 @@ public sealed class DiscoveryResult
             {
                 parts.Add(mode switch
                 {
-                    Protocol.AuthModes.ServerPassword => "пароль сервера",
-                    Protocol.AuthModes.KeyFile => "файл-ключ",
-                    Protocol.AuthModes.WindowsAccount => "учётная запись ПК",
+                    Protocol.V1.AuthModes.ServerPassword => "пароль сервера",
+                    Protocol.V1.AuthModes.KeyFile => "файл-ключ",
+                    Protocol.V1.AuthModes.WindowsAccount => "учётная запись ПК",
                     _ => mode,
                 });
             }

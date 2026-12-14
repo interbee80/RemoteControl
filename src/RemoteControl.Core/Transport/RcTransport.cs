@@ -4,8 +4,9 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using RemoteControl.Core.Diagnostics;
-using RemoteControl.Core.Protocol;
+using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Security;
+#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Core.Transport;
 

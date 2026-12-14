@@ -5,7 +5,8 @@ using RemoteControl.Client.Controls;
 using RemoteControl.Client.ViewModels;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Input;
-using RemoteControl.Core.Protocol;
+using RemoteControl.Core.Protocol.V1;
+#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Client.Views;
 

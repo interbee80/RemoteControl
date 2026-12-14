@@ -2,7 +2,8 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using RemoteControl.Core.Diagnostics;
-using RemoteControl.Core.Protocol;
+using RemoteControl.Core.Protocol.V1;
+#pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Core.Discovery;
 

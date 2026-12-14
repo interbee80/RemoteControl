@@ -1,9 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace RemoteControl.Core.Protocol;
+#pragma warning disable CS0618 // legacy-код v1 законно ссылается на собственные типы
+
+// === Протокол RemoteControl v1 — LEGACY (obsolete) ========================================
+// Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
+// Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
+// ==========================================================================================
+namespace RemoteControl.Core.Protocol.V1;
 
 /// <summary>Единые настройки JSON для всего протокола.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class RcJson
 {
     /// <summary>Версия протокола, поддерживаемая этой сборкой.</summary>
@@ -37,6 +44,7 @@ public static class RcJson
 }
 
 /// <summary>Ошибка протокола/транспорта.</summary>
+[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public sealed class RcProtocolException : Exception
 {
     public RcProtocolException(string message) : base(message)
