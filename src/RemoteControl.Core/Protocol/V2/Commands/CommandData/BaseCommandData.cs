@@ -66,7 +66,7 @@ public abstract class BaseCommandData
     }
 
     /// <summary>Читает данные команды из потока байт по описанию полей.</summary>
-    public virtual bool TryReadFields(ref CommandReader reader, out string? error)
+    protected virtual bool TryReadFields(ref CommandReader reader, out string? error)
     {
         error = null;
 

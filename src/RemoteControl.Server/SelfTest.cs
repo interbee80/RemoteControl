@@ -16,6 +16,7 @@ using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Protocol.V2.Sessions;
 using RemoteControl.Core.Security;
 using RemoteControl.Core.Video;
+using RemoteControl.Core.Video.V2;
 #pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
 namespace RemoteControl.Server;
@@ -59,6 +60,7 @@ public static class SelfTest
             ("Настройка передачи v2: поля с идентификатором и длиной", TestTransferConfig),
             ("Видео v2: экран, кадр, тайлы и курсор", TestVideoCommands),
             ("Соединения данных v2: привязка по токену", TestDataConnections),
+            ("Видео v2 по сокету: кадры, тайлы и сборка картинки", TestVideoStreaming),
         };
 
         foreach (var (name, body) in checks)
@@ -1147,10 +1149,8 @@ public static class SelfTest
         // Конструкторы не пропускают заведомо непригодное: ошибка видна там, где её допустили.
         AssertThrows<ArgumentException>(() => new LoginCommand(string.Empty), "пустой пароль сервера");
         AssertThrows<ArgumentException>(() => new LoginCommand(" ", "секрет"), "пустой логин учётной записи");
-        AssertThrows<ArgumentOutOfRangeException>(() => new LoginCommand(MakeKeyBytes(16)),
-            "ключ короче 32 байт");
-        AssertThrows<ArgumentOutOfRangeException>(() => new LoginCommand(MakeKeyBytes(300)),
-            "ключ длиннее 256 байт");
+        AssertThrows<ArgumentException>(() => new LoginCommand(MakeKeyBytes(16)), "ключ короче 32 байт");
+        AssertThrows<ArgumentException>(() => new LoginCommand(MakeKeyBytes(300)), "ключ длиннее 256 байт");
 
         // То же самое, но пришедшее из сети, отвергает разбор — без исключений.
         AssertLoginRejected([], "пустые данные");
@@ -1168,7 +1168,7 @@ public static class SelfTest
         full.CopyTo(withTail, 0);
         withTail[^2] = 0xAD;
         withTail[^1] = 0xDE;
-        Assert(LoginCommand.TryDecode(withTail, out var tailDecoded, out var tailError),
+        Assert(BaseCommandData.TryDecode<LoginCommand>(withTail, out var tailDecoded, out var tailError),
             "хвост данных сломал разбор: " + tailError);
         Assert(tailDecoded?.LoginType == LoginType.ServerPassword && tailDecoded.Password == "пароль",
             "при хвосте данных восстановлены неверные данные входа");
@@ -1196,7 +1196,7 @@ public static class SelfTest
         var encoded = login.GenerateData();
         Assert(encoded.Length > 1, $"{name}: данные команды входа пусты");
         Assert(encoded[0] == (byte)login.LoginType, $"{name}: тип входа должен быть первым байтом");
-        Assert(LoginCommand.TryDecode(encoded, out var decoded, out var error),
+        Assert(BaseCommandData.TryDecode<LoginCommand>(encoded, out var decoded, out var error),
             $"{name}: не разобрано ({error})");
 
         var matches = login.LoginType switch
@@ -1216,7 +1216,7 @@ public static class SelfTest
 
     private static void AssertLoginRejected(byte[] data, string what)
     {
-        Assert(!LoginCommand.TryDecode(data, out _, out var error),
+        Assert(!BaseCommandData.TryDecode<LoginCommand>(data, out _, out var error),
             $"приняты непригодные данные входа: {what}");
         Assert(!string.IsNullOrWhiteSpace(error), $"{what}: не указана причина отказа");
     }
@@ -1312,7 +1312,7 @@ public static class SelfTest
             {
                 if (type == CommandType.LoginRequest)
                 {
-                    LoginCommand.TryDecode(data, out var command, out _);
+                    BaseCommandData.TryDecode<LoginCommand>(data, out var command, out _);
                     loginReceived.TrySetResult(command);
                     return;
                 }
@@ -1475,7 +1475,7 @@ public static class SelfTest
             "обрезанное начало кадра разобрано");
         Assert(snapshot.Commands(CommandType.VideoFrameBegin, CommandFlow.Failed) == 1,
             "неудачный разбор данных команды не посчитан");
-        Assert(!LoginCommand.TryDecode([1, 2], out _, out _), "обрезанный вход разобран");
+        Assert(!BaseCommandData.TryDecode<LoginCommand>([1, 2], out _, out _), "обрезанный вход разобран");
         Assert(snapshot.Commands(CommandType.LoginRequest, CommandFlow.Failed) == 1,
             "неудачный разбор команды входа не посчитан");
 
@@ -1498,7 +1498,7 @@ public static class SelfTest
         Assert(full.FieldCount == 10, $"в наборе по умолчанию {full.FieldCount} полей вместо 10");
 
         var encoded = new ConfigSetCommand(full).GenerateData();
-        Assert(ConfigSetCommand.TryDecode(encoded, out var decoded, out var error),
+        Assert(BaseCommandData.TryDecode<ConfigSetCommand>(encoded, out var decoded, out var error),
             $"полный набор не разобран: {error}");
         var restored = decoded!.Changes;
         Assert(restored.FieldCount == full.FieldCount, "число полей после разбора не совпало");
@@ -1513,7 +1513,7 @@ public static class SelfTest
         // 2. Частичное обновление: пришло одно поле — меняется только оно.
         var server = TransferConfig.CreateDefault();
         var partial = new TransferConfig { CursorRate = 30 };
-        Assert(ConfigSetCommand.TryDecode(new ConfigSetCommand(partial).GenerateData(), out var partialDecoded, out _),
+        Assert(BaseCommandData.TryDecode<ConfigSetCommand>(new ConfigSetCommand(partial).GenerateData(), out var partialDecoded, out _),
             "частичная настройка не разобрана");
         Assert(partialDecoded!.Changes.FieldCount == 1,
             "в частичной настройке оказалось больше полей, чем задано");
@@ -1534,9 +1534,9 @@ public static class SelfTest
         writer.WriteByte(1);
         writer.WriteBytesRaw([25]);
 
-        var ignored = new List<ConfigRejection>();
-        Assert(ConfigSetCommand.TryDecode(writer.ToArray(), out var mixed, out var mixedError, ignored),
+        Assert(BaseCommandData.TryDecode<ConfigSetCommand>(writer.ToArray(), out var mixed, out var mixedError),
             $"набор с неизвестным полем не разобран: {mixedError}");
+        var ignored = mixed!.Ignored;
         Assert(mixed!.Changes.FrameRate == 25, "известное поле рядом с неизвестным не применилось");
         Assert(ignored.Count == 1 && ignored[0].Field == (TransferConfigField)200 &&
                ignored[0].Reason == ConfigRejectReason.UnknownField,
@@ -1548,17 +1548,17 @@ public static class SelfTest
         badWriter.WriteUInt16((ushort)TransferConfigField.FrameRate);
         badWriter.WriteByte(2);
         badWriter.WriteBytesRaw([25, 0]);
-        ignored.Clear();
-        Assert(ConfigSetCommand.TryDecode(badWriter.ToArray(), out var badLength, out _, ignored),
+        Assert(BaseCommandData.TryDecode<ConfigSetCommand>(badWriter.ToArray(), out var badLength, out _),
             "набор со значением неподходящей длины не разобран");
+        ignored = badLength!.Ignored;
         Assert(badLength!.Changes.IsEmpty, "значение неподходящей длины всё-таки применилось");
         Assert(ignored.Count == 1 && ignored[0].Reason == ConfigRejectReason.BadValue,
             "значение неподходящей длины не отмечено как непригодное");
 
         // 5. Обрыв данных посреди набора — ошибка разбора, а не «пустая настройка».
-        Assert(!ConfigSetCommand.TryDecode(encoded[..^3], out _, out _),
+        Assert(!BaseCommandData.TryDecode<ConfigSetCommand>(encoded[..^3], out _, out _),
             "обрезанная настройка разобрана как полная");
-        Assert(!ConfigSetCommand.TryDecode([], out _, out _), "пустые данные разобраны как настройка");
+        Assert(!BaseCommandData.TryDecode<ConfigSetCommand>([], out _, out _), "пустые данные разобраны как настройка");
 
         // 6. Ограничение значений: сервер применяет ближайшее допустимое и сообщает об отказе.
         var wild = new TransferConfig { FrameRate = 200, TileSize = 77, ColorBits = 24, CursorRate = 0 };
@@ -1572,7 +1572,7 @@ public static class SelfTest
 
         // 7. Действующая настройка: полный набор плюс список отказов — круговое кодирование.
         var state = new ConfigStateCommand(wild, rejected);
-        Assert(ConfigStateCommand.TryDecode(state.GenerateData(), out var stateDecoded, out var stateError),
+        Assert(BaseCommandData.TryDecode<ConfigStateCommand>(state.GenerateData(), out var stateDecoded, out var stateError),
             $"действующая настройка не разобрана: {stateError}");
         Assert(stateDecoded!.Values.FrameRate == TransferConfig.MaxFrameRate,
             "значение из действующей настройки не разобрано");
@@ -1625,14 +1625,14 @@ public static class SelfTest
         var tileData = tile.GenerateData();
         Assert(tileData.Length == VideoFrameTileCommand.HeaderBytes + image.Length,
             $"длина тайла {tileData.Length} вместо {VideoFrameTileCommand.HeaderBytes + image.Length}");
-        Assert(VideoFrameTileCommand.TryDecode(tileData, out var tileDecoded, out var tileError),
+        Assert(BaseCommandData.TryDecode<VideoFrameTileCommand>(tileData, out var tileDecoded, out var tileError),
             $"тайл не разобран: {tileError}");
         Assert(tileDecoded!.FrameId == 42 && tileDecoded.X == 64 && tileDecoded.Y == 32 &&
                tileDecoded.Width == 128 && tileDecoded.Height == 96 &&
                tileDecoded.Format == VideoTileFormat.Jpeg &&
                tileDecoded.ImageData.Span.SequenceEqual(image),
             "тайл восстановлен неверно");
-        Assert(!VideoFrameTileCommand.TryDecode(tileData[..(tileData.Length - 10)], out _, out _),
+        Assert(!BaseCommandData.TryDecode<VideoFrameTileCommand>(tileData[..(tileData.Length - 10)], out _, out _),
             "обрезанный тайл разобран как целый");
 
         // 4. Запрос опорного кадра: данных нет, любой хвост — расширение, а не ошибка.
@@ -1774,7 +1774,7 @@ public static class SelfTest
                     return;
                 }
 
-                LoginCommand.TryDecode(data, out var command, out _);
+                BaseCommandData.TryDecode<LoginCommand>(data, out var command, out _);
                 loginReceived.TrySetResult(command);
             };
 
@@ -1882,6 +1882,152 @@ public static class SelfTest
         {
             listener.Stop();
         }
+    }
+
+    /// <summary>
+    /// Видео v2 на настоящем сокете: серверный сборщик кадров (захват → изменившиеся области →
+    /// JPEG → <c>VideoFrameBegin</c> + тайлы) и клиентский приёмник (декод прямо в буфер,
+    /// отбрасывание чужой геометрии и устаревшего кадра).
+    /// </summary>
+    private static bool TestVideoStreaming() => RunVideoStreamingAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunVideoStreamingAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        const int width = 320;
+        const int height = 240;
+
+        using var source = new FrameBuffer(width, height);
+        FillFrameBuffer(source, 0, 0, 0);
+        FillFrameRect(source, new Rectangle(40, 30, 80, 60), 200, 0, 0);
+
+        var settings = new VideoEncoderSettings { JpegQuality = 90, KeyFrameIntervalMs = 0 };
+        using var encoder = new VideoFrameEncoder(settings);
+
+        // 1. Первый кадр — опорный и одним тайлом на всё изображение.
+        var first = encoder.Encode(source, geometryId: 1, forceKeyFrame: true);
+        Assert(first is not null, "опорный кадр не закодирован");
+        Assert(first!.IsKeyFrame && first.GeometryChanged,
+            "первый кадр должен быть опорным и со сменой геометрии");
+        Assert(first.Tiles.Count == 1 && first.Tiles[0].Width == width && first.Tiles[0].Height == height,
+            "опорный кадр должен быть одним тайлом на всё изображение");
+
+        // 2. Кадр без изменений не отправляется вовсе.
+        Assert(encoder.Encode(source, geometryId: 1) is null, "кадр без изменений всё равно закодирован");
+
+        // 3. Изменилась небольшая область — и уходит только она.
+        FillFrameRect(source, new Rectangle(200, 100, 40, 40), 0, 200, 0);
+        var second = encoder.Encode(source, geometryId: 1);
+        Assert(second is not null, "кадр с изменением не закодирован");
+        Assert(!second!.IsKeyFrame, "кадр с изменением не должен быть опорным");
+        Assert(second.Tiles.All(tile => tile.Width < width || tile.Height < height),
+            "изменение передано целым кадром вместо области");
+
+        // 4. Передача по сокету и сборка картинки на клиенте.
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            var acceptTask = CommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var client = await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
+            await using var server = await acceptTask;
+
+            using var receiver = new VideoFrameReceiver();
+            server.Recv += (type, data) =>
+            {
+                switch (type)
+                {
+                    case CommandType.VideoScreenInfo:
+                        BaseCommandData.TryDecode<VideoScreenInfoCommand>(data, out var screen, out _);
+                        receiver.ApplyGeometry(screen!);
+                        break;
+
+                    case CommandType.VideoFrameBegin:
+                        BaseCommandData.TryDecode<VideoFrameBeginCommand>(data, out var begin, out _);
+                        receiver.ApplyBegin(begin!);
+                        break;
+
+                    case CommandType.VideoFrameTile:
+                        BaseCommandData.TryDecode<VideoFrameTileCommand>(data, out var tile, out _);
+                        receiver.ApplyTile(tile!);
+                        break;
+                }
+            };
+
+            var geometry = new VideoScreenInfoCommand(1, VideoScreenInfoCommand.AllMonitors, DesktopKind.Default,
+                0, 0, width, height, width, height, 1.0, "Default");
+            await client.Send(geometry, cts.Token);
+            await VideoFrameSender.SendAsync(client, first, cts.Token);
+            await VideoFrameSender.SendAsync(client, second, cts.Token);
+
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (receiver.LastCompleteFrameId < second.Begin.FrameId && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20, cts.Token);
+            }
+
+            Assert(receiver.LastCompleteFrameId == second.Begin.FrameId,
+                $"собран кадр {receiver.LastCompleteFrameId}, ожидался {second.Begin.FrameId}");
+            Assert(receiver.Width == width && receiver.Height == height, "буфер приёмника другого размера");
+
+            // Синий прямоугольник из опорного кадра, зелёное изменение и чёрный фон.
+            AssertPixel(receiver, 50, 40, 200, 0, 0, "синий прямоугольник не пришёл");
+            AssertPixel(receiver, 205, 105, 0, 200, 0, "зелёное изменение не применилось");
+            AssertPixel(receiver, 300, 220, 0, 0, 0, "фон кадра не соответствует");
+
+            // 5. Устаревший тайл и тайл чужой геометрии отбрасываются, картинку не портят.
+            var versionBefore = receiver.Version;
+            var droppedBefore = receiver.TilesDropped;
+            Assert(!receiver.ApplyTile(first.Tiles[0]), "устаревший тайл применён");
+            var foreignGeometry = new VideoFrameTileCommand(second.Begin.FrameId, VideoTileFormat.Jpeg, 7,
+                0, 0, 16, 16, second.Tiles[0].ImageData);
+            Assert(!receiver.ApplyTile(foreignGeometry), "тайл чужой геометрии применён");
+            Assert(receiver.TilesDropped == droppedBefore + 2, "отброшенные тайлы не посчитаны");
+            Assert(receiver.Version == versionBefore, "отброшенные тайлы изменили изображение");
+            return true;
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private static unsafe void FillFrameBuffer(FrameBuffer buffer, byte b, byte g, byte r)
+    {
+        var pixels = (uint*)buffer.Bits;
+        var value = (uint)(0xFF000000 | (r << 16) | (g << 8) | b);
+        for (var i = 0; i < buffer.Width * buffer.Height; i++)
+        {
+            pixels[i] = value;
+        }
+    }
+
+    private static unsafe void FillFrameRect(FrameBuffer buffer, Rectangle rect, byte b, byte g, byte r)
+    {
+        var pixels = (uint*)buffer.Bits;
+        var value = (uint)(0xFF000000 | (r << 16) | (g << 8) | b);
+        var stride = buffer.Stride / 4;
+        for (var y = rect.Top; y < rect.Bottom; y++)
+        {
+            for (var x = rect.Left; x < rect.Right; x++)
+            {
+                pixels[(y * stride) + x] = value;
+            }
+        }
+    }
+
+    private static void AssertPixel(VideoFrameReceiver receiver, int x, int y, byte b, byte g, byte r,
+        string message)
+    {
+        var pixels = receiver.Pixels;
+        var offset = (y * receiver.Stride) + (x * 4);
+        const int tolerance = 24;
+        var actual = (B: pixels[offset], G: pixels[offset + 1], R: pixels[offset + 2]);
+        var matches = Math.Abs(actual.B - b) <= tolerance &&
+                      Math.Abs(actual.G - g) <= tolerance &&
+                      Math.Abs(actual.R - r) <= tolerance;
+        Assert(matches, $"{message}: в ({x},{y}) получено {actual.B},{actual.G},{actual.R}, ожидалось {b},{g},{r}");
     }
 
     private static void Assert(bool condition, string message)

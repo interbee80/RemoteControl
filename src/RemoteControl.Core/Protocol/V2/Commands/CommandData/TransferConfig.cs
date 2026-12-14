@@ -276,7 +276,7 @@ public sealed class TransferConfig
     /// пропускаются (с записью в <paramref name="ignored"/>), а не ломают разбор: так старый
     /// сервер принимает настройку от нового клиента и наоборот.
     /// </summary>
-    public static bool TryReadFields(CommandReader reader, out TransferConfig config,
+    public static bool TryReadFields(ref CommandReader reader, out TransferConfig config,
         List<ConfigRejection>? ignored = null)
     {
         config = new TransferConfig();

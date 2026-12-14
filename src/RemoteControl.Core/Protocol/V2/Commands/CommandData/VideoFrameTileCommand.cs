@@ -1,4 +1,3 @@
-using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -8,7 +7,7 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 /// Заголовок — 32 байта, затем данные изображения:
 /// <code>
 ///  0  u32 frameId
-///  4  u16 format      VideoTileFormat (перечисления на проводе — u16)
+///  4  u16 format      VideoTileFormat
 ///  6  u16 geometryId
 ///  8  u32 x
 /// 12  u32 y
@@ -19,9 +18,9 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 /// </code>
 /// </summary>
 /// <remarks>
-/// Контрольной суммы нет: канал — TCP, порча байт означала бы аварию TLS, а не повод для
-/// собственной проверки. Заголовок зафиксирован в 32 байта, чтобы новые поля можно было
-/// вводить в зарезервированную часть, не меняя раскладку.
+/// Раскладка фиксированная, а данные идут в конце — поэтому поля не описываются списком:
+/// сборка и разбор переопределены. Контрольной суммы нет: канал TCP, порча байт означала бы
+/// аварию TLS, а не повод для собственной проверки.
 /// </remarks>
 public sealed class VideoFrameTileCommand : BaseCommandData
 {
@@ -31,68 +30,47 @@ public sealed class VideoFrameTileCommand : BaseCommandData
     /// <summary>Предел стороны тайла — защита от мусора в заголовке.</summary>
     public const int MaxSide = 32768;
 
+    /// <summary>Для разбора: поля заполняет <see cref="TryReadFields"/>.</summary>
+    private VideoFrameTileCommand()
+    {
+    }
+
     public VideoFrameTileCommand(int frameId, VideoTileFormat format, int geometryId,
         int x, int y, int width, int height, ReadOnlyMemory<byte> imageData)
     {
-        if (frameId < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(frameId), frameId, "Номер кадра не может быть отрицательным.");
-        }
-
-        if (geometryId is < 0 or > ushort.MaxValue)
-        {
-            throw new ArgumentOutOfRangeException(nameof(geometryId), geometryId,
-                $"Номер геометрии должен быть в пределах 0…{ushort.MaxValue}.");
-        }
-
-        if (x < 0 || y < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(x), $"{x},{y}", "Координаты тайла не могут быть отрицательными.");
-        }
-
-        if (width is <= 0 or > MaxSide || height is <= 0 or > MaxSide)
-        {
-            throw new ArgumentOutOfRangeException(nameof(width), $"{width}×{height}",
-                $"Стороны тайла должны быть в пределах 1…{MaxSide}.");
-        }
-
-        if (imageData.IsEmpty)
-        {
-            throw new ArgumentException("Тайл без данных изображения.", nameof(imageData));
-        }
-
         FrameId = frameId;
         Format = format;
-        GeometryId = geometryId;
+        GeometryId = (ushort)geometryId;
         X = x;
         Y = y;
         Width = width;
         Height = height;
         ImageData = imageData;
+        ThrowIfInvalid();
     }
 
     /// <inheritdoc />
     public override CommandType CommandType => Enums.CommandType.VideoFrameTile;
 
     /// <summary>Номер кадра, к которому относится тайл.</summary>
-    public int FrameId { get; }
+    public int FrameId { get; private set; }
 
     /// <summary>Формат данных изображения.</summary>
-    public VideoTileFormat Format { get; }
+    public VideoTileFormat Format { get; private set; }
 
     /// <summary>Поколение геометрии: тайл чужого поколения отбрасывается.</summary>
-    public int GeometryId { get; }
+    public ushort GeometryId { get; private set; }
 
-    public int X { get; }
+    public int X { get; private set; }
 
-    public int Y { get; }
+    public int Y { get; private set; }
 
-    public int Width { get; }
+    public int Width { get; private set; }
 
-    public int Height { get; }
+    public int Height { get; private set; }
 
     /// <summary>Закодированное изображение прямоугольника.</summary>
-    public ReadOnlyMemory<byte> ImageData { get; }
+    public ReadOnlyMemory<byte> ImageData { get; private set; }
 
     /// <inheritdoc />
     public override byte[] GenerateData()
@@ -101,7 +79,7 @@ public sealed class VideoFrameTileCommand : BaseCommandData
         var header = data.AsSpan(0, HeaderBytes);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)FrameId);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header[4..], (ushort)Format);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header[6..], (ushort)GeometryId);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(header[6..], GeometryId);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header[8..], (uint)X);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header[12..], (uint)Y);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header[16..], (uint)Width);
@@ -112,64 +90,81 @@ public sealed class VideoFrameTileCommand : BaseCommandData
         return data;
     }
 
-    /// <summary>
-    /// Разбирает данные команды. Неудачный разбор учитывается в метриках как «не разобрана»:
-    /// иначе кривые данные терялись бы молча.
-    /// </summary>
-    public static bool TryDecode(ReadOnlySpan<byte> data, out VideoFrameTileCommand? command, out string? error)
+    /// <inheritdoc />
+    protected override bool TryReadFields(ref CommandReader reader, out string? error)
     {
-        if (TryDecodeCore(data, out command, out error))
-        {
-            return true;
-        }
-
-        RemoteControlMetrics.RecordCommand(Enums.CommandType.VideoFrameTile, CommandFlow.Failed, data.Length);
-        return false;
-    }
-
-    private static bool TryDecodeCore(ReadOnlySpan<byte> data, out VideoFrameTileCommand? command, out string? error)
-    {
-        command = null;
         error = null;
 
-        if (data.Length < HeaderBytes)
+        if (!reader.TryReadUInt32(out var frameId) || !reader.TryReadUInt16(out var format) ||
+            !reader.TryReadUInt16(out var geometryId) ||
+            !reader.TryReadUInt32(out var x) || !reader.TryReadUInt32(out var y) ||
+            !reader.TryReadUInt32(out var width) || !reader.TryReadUInt32(out var height) ||
+            !reader.TryReadUInt32(out var length) || !reader.TryReadUInt32(out _))
         {
             error = "тайл видео короче заголовка";
             return false;
         }
 
-        var header = data[..HeaderBytes];
-        var frameId = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header);
-        var format = (VideoTileFormat)System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(header[4..]);
-        var geometryId = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(header[6..]);
-        var x = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
-        var y = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
-        var width = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[16..]);
-        var height = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[20..]);
-        var length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[24..]);
-
-        if (length > (uint)(data.Length - HeaderBytes))
+        if (frameId > int.MaxValue || x > int.MaxValue || y > int.MaxValue)
         {
-            error = $"тайл видео: данных {length} байт, а пришло {data.Length - HeaderBytes}";
+            error = $"тайл видео недопустим: кадр {frameId}, {x},{y}";
             return false;
         }
 
-        if (frameId > int.MaxValue || x > int.MaxValue || y > int.MaxValue ||
-            width is 0 or > MaxSide || height is 0 or > MaxSide || length == 0)
+        if (length > (uint)reader.Remaining)
         {
-            error = $"тайл видео недопустим: кадр {frameId}, {x},{y} {width}×{height}, {length} байт";
+            error = $"тайл видео: данных {length} байт, а пришло {reader.Remaining}";
             return false;
         }
 
-        if (format == VideoTileFormat.Unknown)
+        if (!reader.TryReadRaw((int)length, out var imageData))
         {
-            error = "тайл видео в неизвестном формате";
+            error = "тайл видео: данные обрезаны";
             return false;
         }
 
-        command = new VideoFrameTileCommand((int)frameId, format, geometryId, (int)x, (int)y,
-            (int)width, (int)height, data.Slice(HeaderBytes, (int)length).ToArray());
+        FrameId = (int)frameId;
+        Format = (VideoTileFormat)format;
+        GeometryId = geometryId;
+        X = (int)x;
+        Y = (int)y;
+        Width = (int)Math.Min(width, int.MaxValue);
+        Height = (int)Math.Min(height, int.MaxValue);
+        ImageData = imageData.ToArray();
+
+        reader.SkipRemaining();
         return true;
+    }
+
+    /// <inheritdoc />
+    protected override string? Validate()
+    {
+        if (FrameId < 0)
+        {
+            return "номер кадра не может быть отрицательным";
+        }
+
+        if (X < 0 || Y < 0)
+        {
+            return "координаты тайла не могут быть отрицательными";
+        }
+
+        if (Width is <= 0 or > MaxSide || Height is <= 0 or > MaxSide)
+        {
+            return $"стороны тайла должны быть в пределах 1…{MaxSide}, получено {Width}×{Height}";
+        }
+
+        if (ImageData.IsEmpty)
+        {
+            return "тайл без данных изображения";
+        }
+
+        if (Format == VideoTileFormat.Unknown)
+        {
+            return "тайл видео в неизвестном формате";
+        }
+
+        return null;
     }
 
     public override string ToString()

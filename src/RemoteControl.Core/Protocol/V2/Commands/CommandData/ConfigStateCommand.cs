@@ -1,21 +1,25 @@
-using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
 /// <summary>
-/// Действующая настройка передачи данных (<see cref="Enums.CommandType.ConfigState"/>,
-/// сервер → клиент). Данные: <c>[u8 число полей]{[u16 идентификатор][u8 длина][значение]}…
+/// Действующая настройка передачи (<see cref="Enums.CommandType.ConfigState"/>,
+/// сервер → клиент): <c>[u8 число полей]{[u16 идентификатор][u8 длина][значение]}…
 /// [u8 число отказов]{[u16 идентификатор][u16 причина]}…</c>.
 /// </summary>
 /// <remarks>
 /// Одна команда служит и ответом на <see cref="ConfigSetCommand"/>, и сообщением о том, что
 /// сервер поменял настройку сам. В наборе всегда все действующие поля: клиенту не нужно
-/// догадываться, что именно применилось после ограничений сервера, а отказы объясняют,
-/// какие значения пришли не в том виде.
+/// догадываться, что получилось после ограничений сервера, а отказы объясняют, какие значения
+/// пришли не в том виде.
 /// </remarks>
 public sealed class ConfigStateCommand : BaseCommandData
 {
+    /// <summary>Для разбора: поля заполняет <see cref="TryReadFields"/>.</summary>
+    private ConfigStateCommand()
+    {
+    }
+
     /// <param name="values">Действующие значения — полный набор.</param>
     /// <param name="rejected">Что не принято как есть (неизвестное поле, значение вне пределов).</param>
     public ConfigStateCommand(TransferConfig values, IReadOnlyList<ConfigRejection>? rejected = null)
@@ -26,10 +30,10 @@ public sealed class ConfigStateCommand : BaseCommandData
     }
 
     /// <summary>Действующие значения настройки.</summary>
-    public TransferConfig Values { get; }
+    public TransferConfig Values { get; private set; } = new();
 
     /// <summary>Поля, которые не применены как присланы.</summary>
-    public IReadOnlyList<ConfigRejection> Rejected { get; }
+    public IReadOnlyList<ConfigRejection> Rejected { get; private set; } = [];
 
     /// <inheritdoc />
     public override CommandType CommandType => Enums.CommandType.ConfigState;
@@ -51,30 +55,13 @@ public sealed class ConfigStateCommand : BaseCommandData
         return writer.ToArray();
     }
 
-    /// <summary>Разбирает действующую настройку, пришедшую из сети.</summary>
-    /// <summary>
-    /// Разбирает данные команды. Неудачный разбор учитывается в метриках как «не разобрана»:
-    /// иначе кривые данные терялись бы молча.
-    /// </summary>
-    public static bool TryDecode(ReadOnlySpan<byte> data, out ConfigStateCommand? command, out string? error)
+    /// <inheritdoc />
+    protected override bool TryReadFields(ref CommandReader reader, out string? error)
     {
-        if (TryDecodeCore(data, out command, out error))
-        {
-            return true;
-        }
-
-        RemoteControlMetrics.RecordCommand(Enums.CommandType.ConfigState, CommandFlow.Failed, data.Length);
-        return false;
-    }
-
-    private static bool TryDecodeCore(ReadOnlySpan<byte> data, out ConfigStateCommand? command, out string? error)
-    {
-        command = null;
         error = null;
 
-        var reader = new CommandReader(data);
         var ignored = new List<ConfigRejection>();
-        if (!TransferConfig.TryReadFields(reader, out var values, ignored))
+        if (!TransferConfig.TryReadFields(ref reader, out var values, ignored))
         {
             error = "данные настройки передачи не разобраны";
             return false;
@@ -102,8 +89,9 @@ public sealed class ConfigStateCommand : BaseCommandData
         // настройка сюда не доехала.
         rejected.AddRange(ignored);
 
+        Values = values;
+        Rejected = rejected;
         reader.SkipRemaining();
-        command = new ConfigStateCommand(values, rejected);
         return true;
     }
 
