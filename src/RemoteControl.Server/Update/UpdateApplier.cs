@@ -27,6 +27,14 @@ public static class UpdateApplier
     /// сохранить архив и распаковать его в каталог подготовки с проверкой всех SHA-256.
     /// </summary>
     public static bool TryStage(byte[] package, string currentVersion, out StagedUpdate? staged, out string error)
+        => TryStage(package, currentVersion, UpdatesDirectory, out staged, out error);
+
+    /// <summary>
+    /// То же, но с явным каталогом подготовки — так путь проверяется самотестом, не трогая
+    /// настоящий каталог обновлений установки.
+    /// </summary>
+    public static bool TryStage(byte[] package, string currentVersion, string updatesDirectory,
+        out StagedUpdate? staged, out string error)
     {
         staged = null;
 
@@ -43,10 +51,10 @@ public static class UpdateApplier
 
         try
         {
-            Directory.CreateDirectory(UpdatesDirectory);
+            Directory.CreateDirectory(updatesDirectory);
 
             // Чистим каталоги подготовки прошлых попыток.
-            foreach (var old in Directory.EnumerateDirectories(UpdatesDirectory, "staging-*"))
+            foreach (var old in Directory.EnumerateDirectories(updatesDirectory, "staging-*"))
             {
                 try
                 {
@@ -58,11 +66,11 @@ public static class UpdateApplier
                 }
             }
 
-            var packagePath = Path.Combine(UpdatesDirectory,
+            var packagePath = Path.Combine(updatesDirectory,
                 $"update-{manifest.Version}-{UpdatePackage.Sha256Bytes(package)[..8]}.zip");
             File.WriteAllBytes(packagePath, package);
 
-            var staging = Path.Combine(UpdatesDirectory, "staging-" + manifest.Version);
+            var staging = Path.Combine(updatesDirectory, "staging-" + manifest.Version);
             if (!UpdatePackage.TryExtract(package, staging, out var extracted, out error))
             {
                 return false;
@@ -81,6 +89,34 @@ public static class UpdateApplier
         {
             error = "Не удалось подготовить пакет: " + ex.Message;
             Log.Error($"Подготовка пакета обновления: {ex}", nameof(UpdateApplier));
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Принять пакет из файла — путь протокола v2: он складывает пакет кусками в файл и
+    /// передаёт его сюда. Дальше всё как у v1: манифест, проверка версии, распаковка и
+    /// контрольные суммы файлов.
+    /// </summary>
+    public static bool TryStageFromFile(string packagePath, string currentVersion,
+        out StagedUpdate? staged, out string error)
+        => TryStageFromFile(packagePath, currentVersion, UpdatesDirectory, out staged, out error);
+
+    /// <summary>То же с явным каталогом подготовки.</summary>
+    public static bool TryStageFromFile(string packagePath, string currentVersion, string updatesDirectory,
+        out StagedUpdate? staged, out string error)
+    {
+        staged = null;
+        error = string.Empty;
+
+        try
+        {
+            var package = File.ReadAllBytes(packagePath);
+            return TryStage(package, currentVersion, updatesDirectory, out staged, out error);
+        }
+        catch (Exception ex)
+        {
+            error = "Не удалось прочитать пакет: " + ex.Message;
             return false;
         }
     }

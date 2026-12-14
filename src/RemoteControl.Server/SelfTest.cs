@@ -20,6 +20,8 @@ using RemoteControl.Core.Video;
 using RemoteControl.Core.Video.V2;
 #pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
 
+using RemoteControl.Server.Update;
+
 namespace RemoteControl.Server;
 
 /// <summary>
@@ -750,6 +752,40 @@ public static class SelfTest
 
             Assert(Core.Update.UpdatePackage.TryExtract(package, target, out var extracted, out var extractError),
                 "пакет не распаковывается: " + extractError);
+
+            // Тот же пакет проходит путь протокола v2: заявка, куски, подтверждение — и попадает
+            // в тот же пайп переустановки, что у v1.
+            var updatesRoot = Path.Combine(root, "updates");
+            using (var coordinator = new UpdateCoordinator(Path.Combine(root, "staging"), TimeSpan.FromSeconds(30)))
+            {
+                var v2Hash = System.Security.Cryptography.SHA256.HashData(package);
+                Assert(coordinator.Offer("клиент", "1.1.0", package.Length, v2Hash, "update.zip", "1.0.0",
+                        out var transfer, out var offerReason) == UpdateStatus.Accepted,
+                    $"заявка на обновление отклонена: {offerReason}");
+
+                const int v2Chunk = 8192;
+                for (var offset = 0; offset < package.Length; offset += v2Chunk)
+                {
+                    var length = Math.Min(v2Chunk, package.Length - offset);
+                    Assert(coordinator.AppendChunk(transfer!.Id, offset, package.AsSpan(offset, length)) ==
+                           UpdateStatus.Accepted,
+                        $"кусок пакета со смещения {offset} не принят");
+                }
+
+                Assert(coordinator.Commit(transfer!.Id, out var completed, out var commitReason) == UpdateStatus.Accepted,
+                    $"подтверждение пакета отклонено: {commitReason}");
+                Assert(UpdateApplier.TryStageFromFile(completed!.StagingPath, "1.0.0", updatesRoot,
+                        out var stagedForInstall, out var stageError),
+                    $"принятый по v2 пакет не подготовлен к установке: {stageError}");
+                Assert(stagedForInstall!.Manifest.Version == "1.1.0" &&
+                       stagedForInstall.Manifest.Files.Count == manifest.Files.Count,
+                    "подготовлен не тот пакет");
+                Assert(Directory.Exists(stagedForInstall.StagingDirectory) &&
+                       Core.Update.UpdatePackage.VerifyDirectory(stagedForInstall.StagingDirectory,
+                           stagedForInstall.Manifest, out _),
+                    "распакованные файлы подготовки не проходят проверку");
+                coordinator.Complete();
+            }
             Assert(Core.Update.UpdatePackage.VerifyDirectory(target, extracted!, out _),
                 "распакованные файлы не проходят проверку");
 
