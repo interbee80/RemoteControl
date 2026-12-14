@@ -49,6 +49,7 @@ public sealed class V2ViewWindow : Window
     private V2ViewWindow(string host, int port, string password)
     {
         Title = "RemoteControl v2 — просмотр экрана";
+        Services.WindowChrome.UseDarkTitleBar(this);
         Width = 1280;
         Height = 800;
         Background = new SolidColorBrush(Color.FromRgb(24, 24, 24));

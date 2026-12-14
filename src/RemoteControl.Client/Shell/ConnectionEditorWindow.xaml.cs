@@ -14,6 +14,7 @@ public partial class ConnectionEditorWindow : Window
     private ConnectionEditorWindow()
     {
         InitializeComponent();
+        Services.WindowChrome.UseDarkTitleBar(this);
     }
 
     /// <summary>

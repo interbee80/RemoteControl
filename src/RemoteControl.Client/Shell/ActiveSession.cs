@@ -2,7 +2,6 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RemoteControl.Client.V2;
-using RemoteControl.Client.ViewModels;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 

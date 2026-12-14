@@ -23,9 +23,7 @@ public sealed class ConnectionBook
     private readonly string _path;
 
     public ConnectionBook(string? path = null)
-        => _path = path ?? Path.Combine(
-            Path.GetDirectoryName(RcPaths.ClientSessionsFile) ?? RcPaths.ClientLogDirectory,
-            "connections-v2.json");
+        => _path = path ?? Path.Combine(RcPaths.ClientRoot, "connections-v2.json");
 
     /// <summary>Файл списка подключений.</summary>
     public string FilePath => _path;

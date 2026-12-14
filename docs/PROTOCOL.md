@@ -866,7 +866,7 @@ legacy-входа «обновить сервер» по v1 не будет: п�
 сервер:  RemoteControl.Server.exe --v2-screen --port 7451 --password «пароль» [--fps 12] [--quality 70]
 клиент:  RemoteControl.Client.exe                                   — оболочка v2 (список подключений + вкладки)
          RemoteControl.Client.exe --v2-view 127.0.0.1 7451 «пароль»  — быстрый просмотр одного сервера
-         RemoteControl.Client.exe --classic                          — прежний клиент на старом протоколе
+
 ```
 
 Оболочка: слева список подключений (имя, адрес, порт) и поля для нового — пароль вводится при

@@ -212,7 +212,7 @@ public sealed class V2ViewSession : IAsyncDisposable
             secure.SendBufferSize = 512 * 1024;
 
             var ssl = new SslStream(secure.GetStream(), leaveInnerStreamOpen: false,
-                (_, _, _, _) => true); // сертификат не проверяем: вход проверяется паролем (как в v1)
+                (_, _, _, _) => true); // сертификат не проверяем: вход проверяется паролем сервера
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = host,

@@ -19,6 +19,7 @@ public partial class ShellWindow : Window
     public ShellWindow()
     {
         InitializeComponent();
+        Services.WindowChrome.UseDarkTitleBar(this);
 
         _viewModel = new ShellViewModel
         {

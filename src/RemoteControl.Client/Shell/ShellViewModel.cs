@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using RemoteControl.Client.ViewModels;
 using RemoteControl.Core.Diagnostics;
 
 namespace RemoteControl.Client.Shell;

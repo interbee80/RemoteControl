@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Threading;
-using RemoteControl.Client.ViewModels;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Util;
 
@@ -8,7 +7,7 @@ namespace RemoteControl.Client;
 
 public partial class App : Application
 {
-    public static MainViewModel? Shell { get; private set; }
+
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -24,39 +23,23 @@ public partial class App : Application
 
         Log.Info($"RemoteControl Client {typeof(App).Assembly.GetName().Version} запущен.", category: "CLIENT");
 
-        // По умолчанию клиент работает на новом протоколе: отдельное окно подключения и
-        // просмотра. Прежний интерфейс на старом протоколе поднимается флагом --classic.
-        var classic = e.Args.Any(argument =>
-            string.Equals(argument, "--classic", StringComparison.OrdinalIgnoreCase));
-
-        if (!classic)
+        // Быстрый просмотр конкретного сервера аргументами — отдельное окно без списка.
+        if (V2.V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword))
         {
             ShutdownMode = ShutdownMode.OnMainWindowClose;
-
-            // Быстрый просмотр конкретного сервера аргументами — отдельное окно без списка.
-            if (V2.V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword))
-            {
-                var quick = V2.V2ViewWindow.Create(viewHost, viewPort, viewPassword);
-                MainWindow = quick;
-                quick.Show();
-                return;
-            }
-
-            // Обычный запуск: оболочка со списком подключений и вкладками текущих.
-            var shell = new Shell.ShellWindow();
-            MainWindow = shell;
-            shell.Show();
+            var quick = V2.V2ViewWindow.Create(viewHost, viewPort, viewPassword);
+            MainWindow = quick;
+            quick.Show();
             return;
         }
 
-        Log.Info("Клиент запущен в прежнем режиме (--classic): старый протокол.", category: "CLIENT");
+        // Обычный запуск: оболочка со списком подключений и вкладками текущих.
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        var shellWindow = new Shell.ShellWindow();
+        MainWindow = shellWindow;
+        shellWindow.Show();
 
-        Shell = new MainViewModel(Dispatcher);
-        var window = new MainWindow { DataContext = Shell };
-        MainWindow = window;
-        window.Show();
 
-        Shell.Initialize();
     }
 
     /// <summary>
@@ -138,15 +121,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        try
-        {
-            Shell?.Shutdown();
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"Завершение работы: {ex.Message}", category: "CLIENT");
-        }
-
+        // Подключения закрывает само окно оболочки при закрытии.
         Log.Info("RemoteControl Client завершён.", category: "CLIENT");
         Log.Shutdown();
         base.OnExit(e);
