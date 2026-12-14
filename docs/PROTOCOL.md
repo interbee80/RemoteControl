@@ -121,7 +121,7 @@ public interface IProtocol : IAsyncDisposable
 |---|---|---|
 | `Interfaces` | `RemoteControl.Core.Protocol.V2.Interfaces` | контракты: `IProtocol`, делегат `CommandReceivedHandler` |
 | `Enums` | `RemoteControl.Core.Protocol.V2.Enums` | перечисления: `CommandType`, `LoginType`, `LoginStatus`, `SessionState` |
-| `Commands` | `RemoteControl.Core.Protocol.V2.Commands` | формат и кодек (`CommandFraming`, `CommandWriter`/`CommandReader`) и сами команды: `Commands.Login` — вход |
+| `Commands` | `RemoteControl.Core.Protocol.V2.Commands` | формат и кодек (`CommandFraming`, `CommandWriter`/`CommandReader`); команды — в `Commands.CommandData` |
 | `Protocols` | `RemoteControl.Core.Protocol.V2.Protocols` | реализации обмена: `CommandProtocol`, `ProtocolException`, `LoginGate`, `GatedProtocol` |
 
 Правило на будущее: контракт — в `Interfaces`, значение перечисления — в `Enums`, всё, что
@@ -143,17 +143,41 @@ public interface IProtocol : IAsyncDisposable
 | `KeyFile` | 3 | массив байтов: содержимое файла-ключа, 32…256 байт |
 
 ```csharp
-public abstract record LoginData { public abstract LoginType Type { get; } }
+public abstract class BaseCommandData
+{
+    public abstract CommandType CommandType { get; }
+    public abstract byte[] GenerateData();
+}
 
-public sealed record ServerPasswordLogin(string Password) : LoginData;
-public sealed record WindowsAccountLogin(string UserName, string Password) : LoginData;
-public sealed record KeyFileLogin(byte[] KeyBytes) : LoginData;
+public sealed class LoginCommand : BaseCommandData
+{
+    public LoginCommand(string password);                  // пароль сервера
+    public LoginCommand(string userName, string password);  // учётная запись Windows сервера
+    public LoginCommand(byte[] keyBytes);                   // файл-ключ
+
+    public override CommandType CommandType => Enums.CommandType.LoginRequest;
+    public override byte[] GenerateData();
+
+    public LoginType LoginType { get; }
+    public string UserName { get; }
+    public string Password { get; }
+    public byte[] KeyBytes { get; }
+}
 ```
 
-Раскладку знает команда (`LoginRequestCommand.Encode()` и
-`LoginRequestCommand.TryDecode(data, out command, out error)`), а не записи: формат собран в
-одном месте, записи остаются данными. Абстрактная запись, а не дженерик: параметр типа
-ничего не добавляет — вариант всё равно определяется полем `LoginType` и `switch`.
+Данные принадлежат команде: она сама сообщает свой тип и сама собирает для него байты —
+вызывающий код не кодирует раскладку руками. Отправка поэтому состоит из одной строки —
+`await protocol.Send(new LoginCommand(password))` (расширение `Send(BaseCommandData)` берёт
+тип и данные у самой команды, но всё равно идёт через реализацию `IProtocol`, так что правило
+входа проверяется в одном месте).
+
+Заведомо непригодные данные не создаются и не принимаются: конструктор не пустит пустой
+пароль, пустой логин или ключ вне 32…256 байт, а `LoginCommand.TryDecode` отвергнет то же
+самое, если оно пришло из сети (и вернёт причину вместо исключения). Разбор стоит рядом с
+сборкой, чтобы правила не разъезжались.
+
+Свойство называется так же, как тип (`CommandType CommandType`); C# это разрешает, но внутри
+класса тип приходится уточнять — `Enums.CommandType.LoginRequest`.
 
 Разбор отбраковывает заведомо непригодное **до** проверки учётных данных: пустой пароль или
 логин, файл-ключ вне 32…256 байт, неизвестный тип, обрезанные данные. Хвост после известных
@@ -426,7 +450,9 @@ i32 tileCount
    пропускаются (§7).
 6. **Вход** — отдельные команды `LoginRequest`/`LoginResult`; данные входа
    `[u8 тип входа][данные входа]`, три способа: пароль сервера, учётная запись Windows,
-   файл-ключ (§4.2). Модель — `abstract record LoginData` и три закрытые записи.
+   файл-ключ (§4.2). Модель — `BaseCommandData` (абстрактные `CommandType` и
+   `GenerateData()`) и команда `LoginCommand` с тремя конструкторами: команда сама
+   собирает свои данные.
 7. **Правило входа** — до успешного входа разрешены только вход, `Bye`, `Ping`, `Pong`;
    реализовано `LoginGate` + `GatedProtocol` слоем выше транспорта, а не в
    `CommandProtocol` (§4.3).
