@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -111,12 +112,14 @@ public abstract class BaseCommandData
         catch (Exception ex)
         {
             error = $"не удалось создать {typeof(T).Name}: {ex.Message}";
+            RemoteControlMetrics.RecordCommand(CommandType.Unknown, CommandFlow.Failed, data.Length);
             return false;
         }
 
         var reader = new CommandReader(data);
         if (!instance.TryReadFields(ref reader, out error))
         {
+            RemoteControlMetrics.RecordCommand(instance.CommandType, CommandFlow.Failed, data.Length);
             return false;
         }
 
@@ -125,6 +128,7 @@ public abstract class BaseCommandData
 
         if ((error = instance.Validate()) is not null)
         {
+            RemoteControlMetrics.RecordCommand(instance.CommandType, CommandFlow.Failed, data.Length);
             return false;
         }
 

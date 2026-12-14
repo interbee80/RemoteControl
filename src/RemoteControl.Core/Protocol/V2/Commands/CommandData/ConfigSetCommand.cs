@@ -1,3 +1,4 @@
+using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -39,8 +40,24 @@ public sealed class ConfigSetCommand : BaseCommandData
     /// длины пропускаются и попадают в <paramref name="ignored"/>: обмен не ломается, а
     /// сторона узнаёт, что часть настройки до неё не дошла.
     /// </summary>
+    /// <summary>
+    /// Разбирает данные команды. Неудачный разбор учитывается в метриках как «не разобрана»:
+    /// иначе кривые данные терялись бы молча.
+    /// </summary>
     public static bool TryDecode(ReadOnlySpan<byte> data, out ConfigSetCommand? command, out string? error,
         List<ConfigRejection>? ignored = null)
+    {
+        if (TryDecodeCore(data, out command, out error, ignored))
+        {
+            return true;
+        }
+
+        RemoteControlMetrics.RecordCommand(Enums.CommandType.ConfigSet, CommandFlow.Failed, data.Length);
+        return false;
+    }
+
+    private static bool TryDecodeCore(ReadOnlySpan<byte> data, out ConfigSetCommand? command, out string? error,
+        List<ConfigRejection>? ignored)
     {
         command = null;
         error = null;

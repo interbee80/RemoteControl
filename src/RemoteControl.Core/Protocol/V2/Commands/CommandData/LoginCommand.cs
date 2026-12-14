@@ -1,3 +1,4 @@
+using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -120,7 +121,22 @@ public sealed class LoginCommand : BaseCommandData
     /// если данные неполные, неизвестного типа или заведомо непригодны: такой запрос не
     /// доводится до проверки учётных данных.
     /// </summary>
+    /// <summary>
+    /// Разбирает данные команды. Неудачный разбор учитывается в метриках как «не разобрана»:
+    /// иначе кривые данные терялись бы молча.
+    /// </summary>
     public static bool TryDecode(ReadOnlySpan<byte> data, out LoginCommand? command, out string? error)
+    {
+        if (TryDecodeCore(data, out command, out error))
+        {
+            return true;
+        }
+
+        RemoteControlMetrics.RecordCommand(Enums.CommandType.LoginRequest, CommandFlow.Failed, data.Length);
+        return false;
+    }
+
+    private static bool TryDecodeCore(ReadOnlySpan<byte> data, out LoginCommand? command, out string? error)
     {
         command = null;
         error = null;

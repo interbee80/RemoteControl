@@ -1470,6 +1470,15 @@ public static class SelfTest
         Assert(snapshot.Total(RemoteControlMetrics.InstrumentConnectionsClosed) == 1,
             "закрытие соединения не посчитано");
 
+        // Кривые данные команды тоже видны в метриках, а не теряются молча.
+        Assert(!BaseCommandData.TryDecode<VideoFrameBeginCommand>([1, 2, 3], out _, out _),
+            "обрезанное начало кадра разобрано");
+        Assert(snapshot.Commands(CommandType.VideoFrameBegin, CommandFlow.Failed) == 1,
+            "неудачный разбор данных команды не посчитан");
+        Assert(!LoginCommand.TryDecode([1, 2], out _, out _), "обрезанный вход разобран");
+        Assert(snapshot.Commands(CommandType.LoginRequest, CommandFlow.Failed) == 1,
+            "неудачный разбор команды входа не посчитан");
+
         snapshot.Reset();
         Assert(snapshot.Commands() == 0 && snapshot.CommandSummary().Count == 0,
             "сброс снимка не очистил измерения");
