@@ -15,6 +15,7 @@ using RemoteControl.Core.Protocol.V2.Extensions;
 using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Protocol.V2.Sessions;
 using RemoteControl.Core.Security;
+using RemoteControl.Core.Update.V2;
 using RemoteControl.Core.Video;
 using RemoteControl.Core.Video.V2;
 #pragma warning disable CS0618 // протокол v1 (legacy): файл ещё работает через старый протокол, перевод на v2 — в AGENTS.md
@@ -61,6 +62,7 @@ public static class SelfTest
             ("Видео v2: экран, кадр, тайлы и курсор", TestVideoCommands),
             ("Соединения данных v2: привязка по токену", TestDataConnections),
             ("Видео v2 по сокету: кадры, тайлы и сборка картинки", TestVideoStreaming),
+            ("Обновление v2: заявка, куски и защита от двух клиентов", TestUpdateCoordinator),
         };
 
         foreach (var (name, body) in checks)
@@ -2028,6 +2030,106 @@ public static class SelfTest
                       Math.Abs(actual.G - g) <= tolerance &&
                       Math.Abs(actual.R - r) <= tolerance;
         Assert(matches, $"{message}: в ({x},{y}) получено {actual.B},{actual.G},{actual.R}, ожидалось {b},{g},{r}");
+    }
+
+    /// <summary>
+    /// Обновление сервера v2: заявка, передача кусками и защита от двух клиентов разом.
+    /// Проверяется, что вторую заявку во время передачи отклоняет как занято, что куски
+    /// принимаются только по порядку, что неверная контрольная сумма обрывает передачу и
+    /// освобождает обновление, что отключение владельца не оставляет сервер «занятым» и что
+    /// пакет не новее установленного не принимается.
+    /// </summary>
+    private static bool TestUpdateCoordinator()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rcv2-update-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var coordinator = new UpdateCoordinator(root);
+            const string currentVersion = "1.0.0";
+
+            var payload = new byte[100_000];
+            Random.Shared.NextBytes(payload);
+            var hash = System.Security.Cryptography.SHA256.HashData(payload);
+
+            // 1. Первая заявка принимается, вторая — «занято».
+            Assert(coordinator.Offer("клиент-A", "1.0.1", payload.Length, hash, "update.zip", currentVersion,
+                    out var first, out var firstReason) == UpdateStatus.Accepted,
+                $"первая заявка отклонена: {firstReason}");
+            Assert(first is not null && first.Percent == 0, "заявка не создала передачу");
+            Assert(coordinator.Offer("клиент-B", "1.0.2", payload.Length, hash, "update.zip", currentVersion,
+                    out _, out _) == UpdateStatus.Busy,
+                "вторая заявка во время передачи не отклонена как занято");
+
+            // 2. Куски принимаются только по порядку и только своей передачи.
+            var transfer = first!.Id;
+            Assert(coordinator.AppendChunk(transfer, 1000, payload.AsSpan(0, 1000)) == UpdateStatus.WrongOffset,
+                "кусок не с начала принят");
+            Assert(coordinator.AppendChunk(transfer + 99, 0, payload.AsSpan(0, 1000)) == UpdateStatus.BadTransfer,
+                "кусок чужой передачи принят");
+
+            const int chunkSize = 16 * 1024;
+            for (var offset = 0; offset < payload.Length; offset += chunkSize)
+            {
+                var length = Math.Min(chunkSize, payload.Length - offset);
+                Assert(coordinator.AppendChunk(transfer, offset, payload.AsSpan(offset, length)) == UpdateStatus.Accepted,
+                    $"кусок со смещения {offset} не принят");
+            }
+
+            // 3. Подтверждение проверяет сумму целиком и запускает применение.
+            Assert(coordinator.Commit(transfer, out var completed, out var commitReason) == UpdateStatus.Accepted,
+                $"подтверждение отклонено: {commitReason}");
+            Assert(completed is not null && completed.ReceivedBytes == payload.Length &&
+                   completed.Percent == 100,
+                "передача завершена неверно");
+            Assert(File.Exists(completed!.StagingPath), "принятый пакет не сохранён");
+            Assert(new FileInfo(completed.StagingPath).Length == payload.Length,
+                "размер сохранённого пакета не совпал");
+            Assert(coordinator.State == UpdateState.Applying, "после подтверждения состояние не «применяется»");
+            Assert(coordinator.Offer("клиент-B", "1.0.2", payload.Length, hash, "update.zip", currentVersion,
+                    out _, out _) == UpdateStatus.Applying,
+                "во время применения заявка принята");
+
+            // 4. После завершения обновление снова свободно, но старые версии не принимаются.
+            coordinator.Complete();
+            Assert(coordinator.State == UpdateState.Idle && coordinator.Completed == 1,
+                "после применения состояние не освободилось");
+            Assert(!File.Exists(completed.StagingPath), "файл пакета не убран после применения");
+            Assert(coordinator.Offer("клиент-B", "1.0.0", payload.Length, hash, "update.zip", currentVersion,
+                    out _, out _) == UpdateStatus.NotNewer,
+                "пакет той же версии принят");
+            Assert(coordinator.Offer("клиент-B", "1.0.1", UpdateCoordinator.MaxPackageBytes + 1, hash,
+                    "update.zip", currentVersion, out _, out _) == UpdateStatus.TooLarge,
+                "слишком большой пакет принят");
+
+            // 5. Неверная сумма обрывает передачу и освобождает обновление.
+            var wrongHash = new byte[32];
+            Assert(coordinator.Offer("клиент-C", "1.0.3", 1024, wrongHash, "update.zip", currentVersion,
+                    out var broken, out _) == UpdateStatus.Accepted,
+                "заявка с другой суммой не принята");
+            Assert(coordinator.AppendChunk(broken!.Id, 0, new byte[1024]) == UpdateStatus.Accepted,
+                "кусок не принят");
+            Assert(coordinator.Commit(broken.Id, out _, out var message) == UpdateStatus.HashMismatch,
+                $"неверная сумма не обнаружена: {message}");
+            Assert(coordinator.State == UpdateState.Idle, "после неверной суммы состояние не освободилось");
+            Assert(!File.Exists(broken.StagingPath), "частичный файл остался после неверной суммы");
+
+            // 6. Отключение владельца не оставляет сервер занятым.
+            Assert(coordinator.Offer("клиент-D", "1.0.4", payload.Length, hash, "update.zip", currentVersion,
+                    out var byOwner, out _) == UpdateStatus.Accepted,
+                "заявка не принята");
+            Assert(coordinator.ReleaseOwner("клиент-D"), "передача не освобождена при отключении владельца");
+            Assert(coordinator.State == UpdateState.Idle && !File.Exists(byOwner!.StagingPath),
+                "частичный файл остался после отключения владельца");
+            Assert(!coordinator.ReleaseOwner("клиент-A"), "чужой сеанс освободил передачу");
+            return true;
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
     }
 
     private static void Assert(bool condition, string message)
