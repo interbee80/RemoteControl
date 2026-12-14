@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Protocol.V2.Commands;
+using RemoteControl.Core.Protocol.V2.Commands.Login;
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Security;
@@ -48,6 +49,8 @@ public static class SelfTest
             ("Перехват клавиш: подавление только по правилам и без потери клавиатуры", TestKeyboardSuppression),
             ("Кадрирование канала: приём и отправка одновременно, под нагрузкой", TestChannelFraming),
             ("Команды v2: формат [тип][длина][данные] и IProtocol по TCP", TestCommandProtocol),
+            ("Вход v2: три способа, кодирование и разбор команды", TestLoginCommands),
+            ("Вход v2: без входа других команд нет — шлюз и TCP", TestLoginGate),
         };
 
         foreach (var (name, body) in checks)
@@ -1111,6 +1114,227 @@ public static class SelfTest
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Команды входа v2: данные <c>[u8 тип входа][данные входа]</c> для трёх способов —
+    /// пароль сервера, учётная запись Windows сервера, файл-ключ. Проверяется круговое
+    /// кодирование, отказ на непригодных данных (чтобы они не доходили до проверки
+    /// учётных данных) и терпимость к хвосту данных — расширение новой версией.
+    /// </summary>
+    private static bool TestLoginCommands()
+    {
+        CheckLoginRoundtrip(new ServerPasswordLogin("ПарольСервера-123"), "пароль сервера");
+        CheckLoginRoundtrip(new WindowsAccountLogin("Администратор", "сек-рет"), "учётная запись");
+        CheckLoginRoundtrip(new KeyFileLogin(MakeKeyBytes(32)), "файл-ключ 32 байта");
+        CheckLoginRoundtrip(new KeyFileLogin(MakeKeyBytes(256)), "файл-ключ 256 байт");
+
+        AssertLoginRejected([], "пустые данные");
+        AssertLoginRejected([9], "неизвестный тип входа");
+        AssertLoginRejected([(byte)LoginType.ServerPassword, 0, 0, 0, 0], "пустой пароль");
+        AssertLoginRejected([(byte)LoginType.WindowsAccount, 0, 0, 0, 0], "пустой логин");
+        AssertLoginRejected(new LoginRequestCommand(new KeyFileLogin(MakeKeyBytes(16))).Encode(),
+            "ключ короче 32 байт");
+        AssertLoginRejected(new LoginRequestCommand(new KeyFileLogin(MakeKeyBytes(300))).Encode(),
+            "ключ длиннее 256 байт");
+
+        var full = new LoginRequestCommand(new ServerPasswordLogin("пароль")).Encode();
+        AssertLoginRejected(full[..(full.Length - 3)], "обрезанные данные пароля");
+
+        var withTail = new byte[full.Length + 2];
+        full.CopyTo(withTail, 0);
+        withTail[^2] = 0xAD;
+        withTail[^1] = 0xDE;
+        Assert(LoginRequestCommand.TryDecode(withTail, out var tailDecoded, out var tailError),
+            "хвост данных сломал разбор: " + tailError);
+        Assert(tailDecoded?.Login is ServerPasswordLogin tailPassword && tailPassword.Password == "пароль",
+            "при хвосте данных восстановлены неверные данные входа");
+
+        foreach (var status in new[] { LoginStatus.Ok, LoginStatus.BadCredentials, LoginStatus.LockedOut })
+        {
+            var command = new LoginResultCommand(status, status == LoginStatus.Ok ? null : "неверный пароль");
+            var encoded = command.Encode();
+            Assert(LoginResultCommand.TryDecode(encoded, out var decoded, out var error),
+                $"результат входа {status} не разобран: {error}");
+            Assert(decoded!.Status == status, "статус результата входа не совпал");
+            Assert((decoded.Text ?? string.Empty) == (command.Text ?? string.Empty),
+                "текст результата входа не совпал");
+        }
+
+        Assert(!LoginResultCommand.TryDecode([], out _, out _), "пустой результат входа разобран");
+        Assert(!LoginResultCommand.TryDecode([200], out _, out _), "неизвестный статус входа принят");
+        return true;
+    }
+
+    private static void CheckLoginRoundtrip(LoginData login, string name)
+    {
+        var encoded = new LoginRequestCommand(login).Encode();
+        Assert(encoded.Length > 1, $"{name}: данные команды входа пусты");
+        Assert(encoded[0] == (byte)login.Type, $"{name}: тип входа должен быть первым байтом");
+        Assert(LoginRequestCommand.TryDecode(encoded, out var decoded, out var error),
+            $"{name}: не разобрано ({error})");
+
+        var restored = decoded!.Login;
+        var matches = login switch
+        {
+            ServerPasswordLogin expected => restored is ServerPasswordLogin byPassword &&
+                                            byPassword.Password == expected.Password,
+            WindowsAccountLogin expected => restored is WindowsAccountLogin byAccount &&
+                                            byAccount.UserName == expected.UserName &&
+                                            byAccount.Password == expected.Password,
+            KeyFileLogin expected => restored is KeyFileLogin byKey &&
+                                     byKey.KeyBytes.AsSpan().SequenceEqual(expected.KeyBytes),
+            _ => false,
+        };
+
+        Assert(matches, $"{name}: данные входа восстановлены неверно");
+    }
+
+    private static void AssertLoginRejected(byte[] data, string what)
+    {
+        Assert(!LoginRequestCommand.TryDecode(data, out _, out var error),
+            $"приняты непригодные данные входа: {what}");
+        Assert(!string.IsNullOrWhiteSpace(error), $"{what}: не указана причина отказа");
+    }
+
+    private static byte[] MakeKeyBytes(int length)
+    {
+        var bytes = new byte[length];
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            bytes[i] = (byte)(i * 7 + 1);
+        }
+
+        return bytes;
+    }
+
+    /// <summary>
+    /// Правило «без входа никаких других команд нет». Проверяется и само правило
+    /// (состояния сеанса, что разрешено до входа, повторный и неудачный вход), и его
+    /// исполнение на настоящем TCP: клиент не может отправить постороннюю команду,
+    /// а сервер не отдаёт её обработчику, пока вход не выполнен.
+    /// </summary>
+    private static bool TestLoginGate()
+    {
+        var gate = new LoginGate();
+        Assert(gate.State == SessionState.Anonymous, "сеанс должен начинаться без входа");
+        Assert(gate.CanSend(CommandType.LoginRequest), "до входа запрещён запрос входа");
+        Assert(gate.CanReceive(CommandType.LoginResult), "до входа запрещён приём результата входа");
+        Assert(gate.CanSend(CommandType.Ping) && gate.CanReceive(CommandType.Pong),
+            "до входа запрещены проверки живучести");
+        Assert(gate.CanSend(CommandType.Bye), "до входа запрещено корректное завершение");
+        Assert(!gate.CanSend(CommandType.Unknown), "до входа разрешена команда Unknown");
+        Assert(!gate.CanSend((CommandType)0x0100), "до входа разрешена команда видео");
+        Assert(!gate.CanReceive((CommandType)0x0200), "до входа разрешён приём команды ввода");
+
+        Assert(!gate.ApplyLoginResult(LoginStatus.BadCredentials), "неудачный вход открыл сеанс");
+        Assert(gate.State == SessionState.Anonymous, "после отказа состояние должно остаться «без входа»");
+        Assert(gate.ApplyLoginResult(LoginStatus.Ok), "успешный вход не открыл сеанс");
+        Assert(gate.CanSend((CommandType)0x0100) && gate.CanReceive((CommandType)0x0200),
+            "после входа посторонние команды запрещены");
+        Assert(!gate.ApplyLoginResult(LoginStatus.Ok),
+            "повторный успешный результат не должен открывать сеанс заново");
+        Assert(gate.State == SessionState.Authenticated, "повторный вход испортил состояние");
+
+        gate.MarkClosed();
+        Assert(!gate.CanSend(CommandType.LoginRequest) && !gate.CanReceive(CommandType.LoginResult),
+            "после закрытия соединения команды всё ещё разрешены");
+
+        return TestLoginGateOverTcpAsync().GetAwaiter().GetResult();
+    }
+
+    private static async Task<bool> TestLoginGateOverTcpAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            const string password = "ПарольСервера-123";
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            var acceptTask = CommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var client = new GatedProtocol(
+                await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token), role: "клиент самотеста");
+            await using var server = new GatedProtocol(await acceptTask, role: "сервер самотеста");
+
+            var loginReceived = new TaskCompletionSource<LoginRequestCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var resultReceived = new TaskCompletionSource<LoginResultCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var otherCommands = new ConcurrentQueue<(CommandType Type, byte[] Data)>();
+            using var otherSignal = new SemaphoreSlim(0);
+
+            server.Recv += (type, data) =>
+            {
+                if (type == CommandType.LoginRequest)
+                {
+                    LoginRequestCommand.TryDecode(data, out var command, out _);
+                    loginReceived.TrySetResult(command);
+                    return;
+                }
+
+                otherCommands.Enqueue((type, data));
+                otherSignal.Release();
+            };
+
+            client.Recv += (type, data) =>
+            {
+                if (type == CommandType.LoginResult)
+                {
+                    LoginResultCommand.TryDecode(data, out var command, out _);
+                    resultReceived.TrySetResult(command);
+                }
+            };
+
+            // 1. До входа посторонняя команда не уходит через шлюз клиента…
+            var forbidden = new byte[] { 1, 2, 3, 4 };
+            var refused = false;
+            try
+            {
+                await client.Send((CommandType)0x0200, forbidden, cts.Token);
+            }
+            catch (ProtocolException)
+            {
+                refused = true;
+            }
+
+            Assert(refused, "до входа посторонняя команда ушла, хотя должна быть запрещена");
+
+            // …а отправленная в обход шлюза — не доходит до обработчика на сервере.
+            await client.Inner.Send((CommandType)0x0200, forbidden, cts.Token);
+            await Task.Delay(150, cts.Token);
+            Assert(otherCommands.IsEmpty, "до входа сервер отдал постороннюю команду обработчику");
+
+            // 2. Вход: запрос, проверка данных сервером, результат клиенту.
+            var request = new LoginRequestCommand(new ServerPasswordLogin(password));
+            await client.Send(request.Type, request.Encode(), cts.Token);
+
+            var login = await loginReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(login?.Login is ServerPasswordLogin byPassword && byPassword.Password == password,
+                "сервер получил неверные данные входа");
+
+            var result = new LoginResultCommand(LoginStatus.Ok);
+            await server.Send(result.Type, result.Encode(), cts.Token);
+            Assert(server.ApplyLoginResult(LoginStatus.Ok), "сервер не открыл сеанс после успешного входа");
+
+            var clientResult = await resultReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(clientResult?.IsSuccess == true, "клиент не получил успешный результат входа");
+            Assert(client.ApplyLoginResult(clientResult!.Status), "клиент не открыл сеанс после входа");
+
+            // 3. После входа тот же запрещённый ранее тип проходит целиком и невредимым.
+            await client.Send((CommandType)0x0200, forbidden, cts.Token);
+            Assert(await otherSignal.WaitAsync(TimeSpan.FromSeconds(15), cts.Token),
+                "после входа команда не дошла до сервера");
+            Assert(otherCommands.TryDequeue(out var delivered), "команда потеряна в очереди самотеста");
+            Assert(delivered.Type == (CommandType)0x0200, "после входа пришла другая команда");
+            Assert(delivered.Data.AsSpan().SequenceEqual(forbidden), "данные команды после входа повреждены");
+
+            return true;
+        }
+        finally
+        {
+            listener.Stop();
+        }
     }
 
     private static void Assert(bool condition, string message)
