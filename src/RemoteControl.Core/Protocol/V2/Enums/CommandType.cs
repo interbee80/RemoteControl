@@ -106,6 +106,12 @@ public enum CommandType : ushort
     /// </summary>
     VideoCursorShape = 0x0151,
 
+    /// <summary>Нажатие или отпускание кнопки мыши: координаты, кнопка, состояние.</summary>
+    MouseButton = 0x0200,
+
+    /// <summary>Прокрутка колеса мыши: координаты и величина.</summary>
+    MouseWheel = 0x0201,
+
     // --- 0x002x: настройка передачи данных ---
     /// <summary>Настройка передачи данных: [u8 число полей][поля TLV] (клиент → сервер).</summary>
     ConfigSet = 0x0020,
