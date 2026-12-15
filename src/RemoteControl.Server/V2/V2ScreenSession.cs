@@ -121,16 +121,18 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// </summary>
     private void HandleMouseButton(byte[] data)
     {
-        var reader = new CommandReader(data);
-        if (!reader.TryReadUInt16(out var x) || !reader.TryReadUInt16(out var y) ||
-            !reader.TryReadUInt16(out var buttonValue) || !reader.TryReadUInt16(out var stateValue))
+        // Разбор по описанию полей самой команды: раскладка живёт в одном месте.
+        if (!BaseCommandData.TryDecode<MouseButtonCommand>(data, out var command, out var error) ||
+            command is null)
         {
-            Log.Warn($"[{_address}] кнопка мыши не разобрана: мало данных", nameof(V2ScreenSession));
+            Log.Warn($"[{_address}] кнопка мыши не разобрана: {error}", nameof(V2ScreenSession));
             return;
         }
 
-        var button = (MouseButtonKind)buttonValue;
-        var down = (MouseButtonAction)stateValue == MouseButtonAction.Down;
+        var button = command.Button;
+        var down = command.Action == MouseButtonAction.Down;
+        var x = command.X;
+        var y = command.Y;
         var records = new List<InputRecord>
         {
             InputRecord.MouseButton(ToInjectorButton(button), down, x, y, Environment.TickCount),
@@ -141,13 +143,16 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Прокрутка колеса в точке: 120 — один щелчок, положительная величина — от себя.</summary>
     private void HandleMouseWheel(byte[] data)
     {
-        var reader = new CommandReader(data);
-        if (!reader.TryReadUInt16(out var x) || !reader.TryReadUInt16(out var y) ||
-            !reader.TryReadInt32(out var delta))
+        if (!BaseCommandData.TryDecode<MouseWheelCommand>(data, out var command, out var error) ||
+            command is null)
         {
-            Log.Warn($"[{_address}] колесо не разобрано: мало данных", nameof(V2ScreenSession));
+            Log.Warn($"[{_address}] колесо не разобрано: {error}", nameof(V2ScreenSession));
             return;
         }
+
+        var x = command.X;
+        var y = command.Y;
+        var delta = command.Delta;
 
         var records = new List<InputRecord>
         {

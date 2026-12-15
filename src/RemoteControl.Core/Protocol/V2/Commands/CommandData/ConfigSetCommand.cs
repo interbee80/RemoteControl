@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -33,6 +34,9 @@ public sealed class ConfigSetCommand : BaseCommandData
     public List<ConfigRejection> Ignored { get; } = [];
 
     /// <inheritdoc />
+    /// <summary>Раскладка зависит от содержимого — поля описываются вручную.</summary>
+    protected override PropertyInfo?[]? Schema => null;
+
     public override CommandType CommandType => Enums.CommandType.ConfigSet;
 
     /// <inheritdoc />

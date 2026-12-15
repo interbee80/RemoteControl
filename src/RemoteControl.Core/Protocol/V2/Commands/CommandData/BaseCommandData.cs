@@ -24,8 +24,8 @@ namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
 /// </list>
 /// Команды, у которых раскладка зависит от содержимого (вход по трём способам, настройка
 /// передачи, тайл с фиксированным заголовком), <see cref="Schema"/> не объявляют и
-/// переопределяют <see cref="GenerateData"/> и <see cref="TryReadFields"/> — их разбор
-/// действительно свой.
+/// переопределяют <see cref="GenerateData"/> и <see cref="TryReadFields"/>, а в <see cref="Schema"/> возвращают
+/// `null`; их разбор действительно свой.
 /// </remarks>
 public abstract class BaseCommandData
 {
@@ -35,9 +35,15 @@ public abstract class BaseCommandData
     public abstract CommandType CommandType { get; }
 
     /// <summary>
-    /// Поля в порядке записи на провод. <c>null</c> — команда собирает данные сама.
+    /// Поля в порядке записи на провод. <c>null</c> — команда собирает данные сама
+    /// (<see cref="GenerateData"/> и <see cref="TryReadFields"/> переопределены вручную).
     /// </summary>
-    protected virtual PropertyInfo?[]? Schema => null;
+    /// <remarks>
+    /// Свойство абстрактное намеренно: команда без описания полей — это команда, у которой
+    /// разбор молча разойдётся с записью. Компилятор заставляет объявить его явно, а
+    /// «раскладка своя» пишется как <c>null</c>, а не получается по умолчанию.
+    /// </remarks>
+    protected abstract PropertyInfo?[]? Schema { get; }
 
     /// <summary>
     /// Проверка значений — одна на создание и на разбор. <c>null</c> — всё в порядке,

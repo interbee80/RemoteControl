@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -59,6 +60,9 @@ public sealed class LoginCommand : BaseCommandData
     }
 
     /// <inheritdoc />
+    /// <summary>Раскладка зависит от содержимого — поля описываются вручную.</summary>
+    protected override PropertyInfo?[]? Schema => null;
+
     public override CommandType CommandType => Enums.CommandType.LoginRequest;
 
     /// <summary>Каким способом выполняется вход.</summary>

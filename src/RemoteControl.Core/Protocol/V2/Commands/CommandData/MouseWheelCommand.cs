@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -34,6 +35,16 @@ public sealed class MouseWheelCommand : BaseCommandData
     public int Delta { get; set; }
 
     public override CommandType CommandType => CommandType.MouseWheel;
+
+    /// <summary>Поля в порядке записи: координаты и величина прокрутки.</summary>
+    private static readonly PropertyInfo?[] Fields =
+    [
+        typeof(MouseWheelCommand).GetProperty(nameof(X)),
+        typeof(MouseWheelCommand).GetProperty(nameof(Y)),
+        typeof(MouseWheelCommand).GetProperty(nameof(Delta)),
+    ];
+
+    protected override PropertyInfo?[]? Schema => Fields;
 
     public override string ToString() => $"Колесо {Delta} в ({X},{Y})";
 }

@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -50,6 +51,9 @@ public sealed class VideoFrameTileCommand : BaseCommandData
     }
 
     /// <inheritdoc />
+    /// <summary>Раскладка зависит от содержимого — поля описываются вручную.</summary>
+    protected override PropertyInfo?[]? Schema => null;
+
     public override CommandType CommandType => Enums.CommandType.VideoFrameTile;
 
     /// <summary>Номер кадра, к которому относится тайл.</summary>

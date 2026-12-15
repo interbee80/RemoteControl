@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteControl.Core.Protocol.V2.Enums;
 
 namespace RemoteControl.Core.Protocol.V2.Commands.CommandData;
@@ -17,12 +18,12 @@ public sealed class MouseButtonCommand : BaseCommandData
     {
     }
 
-    public MouseButtonCommand(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
+    public MouseButtonCommand(ushort x, ushort y, MouseButtonKind button, MouseButtonAction action)
     {
         X = x;
         Y = y;
         Button = button;
-        State = state;
+        Action = action;
     }
 
     /// <summary>Горизонтальная доля области стола, 0..65535.</summary>
@@ -35,9 +36,20 @@ public sealed class MouseButtonCommand : BaseCommandData
     public MouseButtonKind Button { get; set; }
 
     /// <summary>Нажата или отпущена.</summary>
-    public MouseButtonAction State { get; set; }
+    public MouseButtonAction Action { get; set; }
 
     public override CommandType CommandType => CommandType.MouseButton;
 
-    public override string ToString() => $"{Button} {State} в ({X},{Y})";
+    /// <summary>Поля в порядке записи: координаты, кнопка, действие.</summary>
+    private static readonly PropertyInfo?[] Fields =
+    [
+        typeof(MouseButtonCommand).GetProperty(nameof(X)),
+        typeof(MouseButtonCommand).GetProperty(nameof(Y)),
+        typeof(MouseButtonCommand).GetProperty(nameof(Button)),
+        typeof(MouseButtonCommand).GetProperty(nameof(Action)),
+    ];
+
+    protected override PropertyInfo?[]? Schema => Fields;
+
+    public override string ToString() => $"{Button} {Action} в ({X},{Y})";
 }
