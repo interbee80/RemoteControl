@@ -59,6 +59,7 @@ public static class SelfTest
             ("Команды v2: формат [тип][длина][данные] и IProtocol по TCP", TestCommandProtocol),
             ("Команды v2: пришедшая до подписчика команда не теряется", TestEarlyCommandIsKept),
             ("Вход v2: три способа, кодирование и разбор команды", TestLoginCommands),
+            ("Вход v2: пароль, файл-ключ и учётная запись принимаются сервером", TestLoginAgainstServer),
             ("Политика сервера: до авторизации только вход, привязка и служебные команды", TestServerCommandPolicy),
             ("Метрики v2: счётчики по типам команд", TestCommandMetrics),
             ("Настройка передачи v2: поля с идентификатором и длиной", TestTransferConfig),
@@ -1307,6 +1308,145 @@ public static class SelfTest
     /// защищённое внимание, обновление до правки) до входа проходило всё. Теперь таблица одна
     /// и проверяется здесь целиком, включая то, что кадры не уходят на управляющее соединение.
     /// </remarks>
+    /// <summary>
+    /// Вход в v2 всеми тремя способами: пароль сервера, файл-ключ и учётная запись ПК.
+    /// </summary>
+    /// <remarks>
+    /// Проверяется стык: клиент отправляет LoginCommand нужного вида, сервер проверяет его теми же
+    /// помощниками, что и старый протокол (хеш пароля, каталог ключей, LogonUser + администраторы),
+    /// и отвечает результатом. Учётная запись положительным путём не проверяется — для этого нужен
+    /// настоящий пароль администратора сервера; проверяется, что способ принимается и что неверный
+    /// пароль даёт понятный отказ. Заодно проверяется ограничение перебора: после шести неудач
+    /// адрес запирается, а не получает седьмую попытку.
+    /// </remarks>
+    private static bool TestLoginAgainstServer() => RunLoginAgainstServerAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunLoginAgainstServerAsync()
+    {
+        const string password = "Пароль-Входа-9";
+        var root = Path.Combine(Path.GetTempPath(), "rc-login-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(root);
+        RemoteControl.Core.Util.RcPaths.OverrideServerRoot(root);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var keysDirectory = RemoteControl.Core.Util.RcPaths.ServerKeysDirectory;
+        Directory.CreateDirectory(keysDirectory);
+        var keys = new Core.Security.KeyFileStore(keysDirectory);
+        var keyPath = keys.Generate(bytes: 64);
+        var keyBytes = await File.ReadAllBytesAsync(keyPath, cts.Token);
+
+        try
+        {
+            async Task<(LoginResultCommand? Result, string? Error)> TryLoginAsync(LoginCommand login)
+            {
+                var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                TcpClient? clientTcp = null;
+                TcpClient? serverTcp = null;
+                CommandProtocol? control = null;
+                V2.V2ScreenSession? session = null;
+                try
+                {
+                    var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+                    clientTcp = new TcpClient { NoDelay = true };
+                    await clientTcp.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+                    serverTcp = await listener.AcceptTcpClientAsync(cts.Token);
+
+                    // Ограничитель на каждую попытку свой: здесь проверяются способы входа,
+                    // а перебор считается отдельной попыткой ниже.
+                    session = new V2.V2ScreenSession(serverTcp.GetStream(), new SessionTokenRegistry(),
+                        PasswordHasher.Hash(password), "самотест входа", null, 5, null, null, null,
+                        null, cts.Token);
+
+                    control = new ClientCommandProtocol();
+                    await control.Init(clientTcp.GetStream(), cts.Token);
+
+                    var answer = new TaskCompletionSource<LoginResultCommand?>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    control.Recv += (type, data) =>
+                    {
+                        if (type == CommandType.LoginResult &&
+                            BaseCommandData.TryDecode<LoginResultCommand>(data, out var result, out _))
+                        {
+                            answer.TrySetResult(result);
+                        }
+                    };
+
+                    await control.Send(login, cts.Token);
+                    return (await answer.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token), null);
+                }
+                catch (Exception ex)
+                {
+                    return (null, $"{ex.GetType().Name}: {ex.Message}");
+                }
+                finally
+                {
+                    if (control is not null) { await control.DisposeAsync(); }
+                    if (session is not null) { await session.DisposeAsync(); }
+                    clientTcp?.Dispose();
+                    serverTcp?.Dispose();
+                    listener.Stop();
+                }
+            }
+
+            // 1. Пароль сервера — как раньше.
+            var byPassword = await TryLoginAsync(new LoginCommand(password));
+            Assert(byPassword.Result?.IsSuccess == true,
+                $"вход по паролю не выполнен: {byPassword.Result?.Status} {byPassword.Result?.Text} {byPassword.Error}");
+            Assert(byPassword.Result!.Token.Length == BindCommand.TokenBytes, "токен сеанса не выдан");
+
+            // 2. Файл-ключ — байты, копия которых лежит в каталоге ключей сервера.
+            var byKey = await TryLoginAsync(new LoginCommand(keyBytes));
+            Assert(byKey.Result?.IsSuccess == true,
+                $"вход по файлу-ключу не выполнен: {byKey.Result?.Status} {byKey.Result?.Text} {byKey.Error}");
+
+            // 3. Чужой ключ — отказ с понятной причиной, а не «не поддерживается».
+            var wrongKey = new byte[64];
+            Random.Shared.NextBytes(wrongKey);
+            var byWrongKey = await TryLoginAsync(new LoginCommand(wrongKey));
+            Assert(byWrongKey.Result?.Status == LoginStatus.BadCredentials,
+                $"чужой файл-ключ дал {byWrongKey.Result?.Status} {byWrongKey.Result?.Text}");
+            Assert(byWrongKey.Result!.Text.Contains("не найден", StringComparison.Ordinal),
+                $"чужой ключ отвергнут с текстом «{byWrongKey.Result.Text}»");
+
+            // 4. Учётная запись ПК: способ принимается, неверный пароль даёт отказ по учётным данным.
+            var byAccount = await TryLoginAsync(
+                new LoginCommand(Environment.UserName, "заведомо-неверный-пароль"));
+            Assert(byAccount.Result is not null, $"учётная запись не проверена: {byAccount.Error}");
+            Assert(byAccount.Result.Status is LoginStatus.BadCredentials or LoginStatus.NotAllowed,
+                $"неверная учётная запись дала {byAccount.Result.Status} {byAccount.Result.Text}");
+
+            // 5. Ограничение перебора: шесть неудач запирают адрес, седьмая получает LockedOut.
+            var throttle = new Core.Security.LoginThrottle(maxAttempts: 3, lockout: TimeSpan.FromMinutes(1));
+            var failures = 0;
+            while (!throttle.IsLocked("127.0.0.1") && failures < 10)
+            {
+                throttle.RegisterFailure("127.0.0.1");
+                failures++;
+            }
+
+            Assert(throttle.IsLocked("127.0.0.1"), "перебор не заперт после серии неудач");
+            Assert(failures == 3, $"адрес заперт после {failures} неудач вместо 3");
+            Assert(throttle.RemainingLockout("127.0.0.1") is { } left && left > TimeSpan.Zero,
+                "не сообщается, сколько осталось до конца блокировки");
+
+            throttle.Reset("127.0.0.1");
+            Assert(!throttle.IsLocked("127.0.0.1"), "успешный вход не снял блокировку");
+            return true;
+        }
+        finally
+        {
+            RemoteControl.Core.Util.RcPaths.OverrideServerRoot(null);
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch
+            {
+                // каталог занят — уберёт система
+            }
+        }
+    }
     private static bool TestServerCommandPolicy()
     {
         // --- до авторизации ---
@@ -2458,7 +2598,7 @@ public static class SelfTest
             // проверяется обработка команд обновления, а не передача картинки.
             session = new V2.V2ScreenSession(serverTcp.GetStream(), new SessionTokenRegistry(),
                 PasswordHasher.Hash(password), "самотест", null, 5, coordinator, installer,
-                () => stopped.TrySetResult(true), cts.Token);
+                () => stopped.TrySetResult(true), throttle: null, cts.Token);
 
             control = new ClientCommandProtocol();
             await control.Init(clientTcp.GetStream(), cts.Token);

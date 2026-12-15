@@ -40,6 +40,10 @@ public sealed class V2ScreenServer
     private readonly Core.Update.V2.UpdateCoordinator _updates = new(
         System.IO.Path.Combine(Core.Util.RcPaths.ServerRoot, "updates"));
 
+    /// <summary>Неудачные попытки входа считаются на сервер, а не на соединение: иначе перебор
+    /// просто шёл бы по новым соединениям.</summary>
+    private readonly Core.Security.LoginThrottle _loginThrottle = new();
+
     private TcpListener? _listener;
     private readonly List<Task> _sessions = [];
     private int _activeSessions;
@@ -252,7 +256,7 @@ public sealed class V2ScreenServer
             }
 
             var session = new V2ScreenSession(stream, _tokens, _passwordHash, address, _settings, _frameRate, _updates,
-                _installer, Stop, cancellationToken);
+                _installer, Stop, _loginThrottle, cancellationToken);
             Log.Info($"[{address}] подключение принято " +
                      (_certificate is null ? "(без шифрования)" : $"({ssl!.SslProtocol})"),
                 nameof(V2ScreenServer));

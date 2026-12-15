@@ -133,9 +133,18 @@ public sealed class ShellViewModel : ObservableObject
         }
 
 
+        // Способ входа выбирает оператор в параметрах подключения: пароль сервера, учётная
+        // запись ПК или файл-ключ. Команду собирает отдельное место, модель протокола не знает.
+        var login = LoginCommandFactory.TryCreate(target, out var loginError);
+        if (login is null)
+        {
+            Status = $"Нет данных для входа: {loginError}.";
+            return null;
+        }
+
         _isConnecting = true;
         UpdateCommands();
-        Status = $"Подключение к {target.Address}…";
+        Status = $"Подключение к {target.Address} ({LoginCommandFactory.Describe(login.LoginType)})…";
 
         var session = new ActiveSession(target.Host, target.Port, NextTitle(target.Caption));
         Sessions.Add(session);
@@ -143,7 +152,7 @@ public sealed class ShellViewModel : ObservableObject
 
         try
         {
-            await session.ConnectAsync(target.Password);
+            await session.ConnectAsync(login);
             Status = session.IsConnected ? $"Подключено: {session.Title}" : session.Status;
         }
         finally

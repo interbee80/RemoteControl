@@ -18,6 +18,11 @@ internal static class Program
     {
         try
         {
+            // Каталог данных применяем до всех входов: иначе --screen, --session-host и работа
+            // с файлами-ключами игнорировали бы его и лезли в настоящий ProgramData. Именно так
+            // ключ, созданный с --data-dir, оказывался «не найден на сервере».
+            ApplyDataDirectory(args);
+
             // Служба нового протокола: отдельные входы установки, удаления и работы под SCM.
             if (V2.V2ServiceMode.IsInstallRequested(args))
             {
@@ -38,6 +43,13 @@ internal static class Program
             if (V2.V2ServiceMode.IsServiceRequested(args))
             {
                 return V2.V2ServiceMode.Run();
+            }
+
+            // Файлы-ключи нужны и новому протоколу: вход по ключу принимает сервер экрана,
+            // а каталог ключей общий на установку. Без этого ключ было бы негде взять.
+            if (V2.V2Installer.IsKeysRequested(args))
+            {
+                return V2.V2Installer.Keys(args);
             }
 
             // Сервер экрана в интерактивном сеансе: эту копию запускает служба, вручную она
@@ -116,6 +128,22 @@ internal static class Program
         return index >= 0 && args.Length > index + 1 ? args[index + 1] : null;
     }
 
+    /// <summary>Каталог данных из <c>--data-dir</c>: применяется до разбора режима, для всех входов.</summary>
+    private static void ApplyDataDirectory(string[] args)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (!string.Equals(args[i], "--data-dir", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(args[i + 1]))
+            {
+                continue;
+            }
+
+            RcPaths.OverrideServerRoot(Path.GetFullPath(args[i + 1]));
+            return;
+        }
+    }
+
     /// <summary>
     /// Входы старого протокола: служба, консоль, агент, меню и установка v1. Всё остальное
     /// (<c>--selftest</c>, <c>--make-package</c>, <c>--apply-update</c>) — механизмы нового
@@ -148,12 +176,6 @@ internal static class Program
             return 2;
         }
 
-        // Портируемый режим: каталог данных можно вынести из %ProgramData%
-        // (используется для отладки и установки без прав на системный каталог).
-        if (!string.IsNullOrEmpty(options.DataDirectory))
-        {
-            RcPaths.OverrideServerRoot(Path.GetFullPath(options.DataDirectory));
-        }
 
         if (options.ShowHelp)
         {

@@ -133,7 +133,8 @@ public partial class V2ViewWindow : Window
         try
         {
             StatusText.Text = $"Вход на {host}:{port}…";
-            var (session, error) = await V2ViewSession.ConnectAsync(host, port, password, CancellationToken.None);
+            var (session, error) = await V2ViewSession.ConnectAsync(host, port, new LoginCommand(password),
+                CancellationToken.None);
 
             if (session is null)
             {

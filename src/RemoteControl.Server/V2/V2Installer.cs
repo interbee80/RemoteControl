@@ -176,6 +176,88 @@ public static class V2Installer
         return 0;
     }
 
+    /// <summary>Запрошена работа с файлами-ключами: <c>--new-key</c>, <c>--keys</c>, <c>--remove-key</c>.</summary>
+    public static bool IsKeysRequested(string[] args) => args.Any(argument =>
+        string.Equals(argument, "--new-key", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(argument, "--keys", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(argument, "--remove-key", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Файлы-ключи нового протокола: создание, список, удаление. Каталог тот же, что у старого
+    /// сервера (`keys` в данных сервера) — ключ один на установку, а не на протокол.
+    /// </summary>
+    public static int Keys(string[] args)
+    {
+
+        var keys = new Core.Security.KeyFileStore(RcPaths.ServerKeysDirectory);
+
+        if (Has(args, "--new-key"))
+        {
+            var bytes = ReadInt(args, "--bytes");
+            try
+            {
+                var path = keys.Generate(bytes: bytes is >= Core.Security.KeyFileStore.MinBytes
+                    and <= Core.Security.KeyFileStore.MaxBytes ? bytes : null);
+                Console.WriteLine($"Файл-ключ создан: {path}");
+                Console.WriteLine($"  Размер: {new FileInfo(path).Length} байт");
+                Console.WriteLine($"  Каталог: {keys.Directory}");
+                Console.WriteLine("  Копию передайте оператору: клиент входит по ней, а не по паролю.");
+
+                var output = ReadText(args, "--out");
+                if (!string.IsNullOrWhiteSpace(output))
+                {
+                    File.Copy(path, Path.GetFullPath(output), overwrite: true);
+                    Console.WriteLine($"  Копия: {Path.GetFullPath(output)}");
+                }
+
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Файл-ключ не создан: {ex.Message}");
+                return 1;
+            }
+        }
+
+        if (Has(args, "--remove-key"))
+        {
+            var name = ReadText(args, "--name");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                Console.Error.WriteLine("Укажите имя файла-ключа: --remove-key --name «key-default.bin»");
+                return 2;
+            }
+
+            var path = Path.Combine(keys.Directory, Path.GetFileName(name));
+            if (!File.Exists(path))
+            {
+                Console.Error.WriteLine($"Файл-ключ не найден: {path}");
+                return 1;
+            }
+
+            File.Delete(path);
+            Console.WriteLine($"Файл-ключ удалён: {path}");
+            return 0;
+        }
+
+        // --keys: что вообще можно предъявить серверу.
+        var entries = keys.List();
+        Console.WriteLine($"Файлы-ключи: {keys.Directory}");
+        if (entries.Count == 0)
+        {
+            Console.WriteLine("  нет ни одного — создайте: --new-key");
+            return 0;
+        }
+
+        foreach (var entry in entries)
+        {
+            Console.WriteLine($"  {entry.FileName}: {entry.Length} байт, SHA-256 {Convert.ToHexString(entry.Sha256)[..16]}…");
+        }
+
+        return 0;
+    }
+
+
     /// <summary>Состояние установки: служба, версия, порт.</summary>
     public static int Status()
     {
@@ -260,4 +342,7 @@ public static class V2Installer
             string.Equals(argument, name, StringComparison.OrdinalIgnoreCase));
         return index >= 0 && args.Length > index + 1 ? args[index + 1] : null;
     }
+
+    private static bool Has(string[] args, string name) => Array.Exists(args,
+        argument => string.Equals(argument, name, StringComparison.OrdinalIgnoreCase));
 }

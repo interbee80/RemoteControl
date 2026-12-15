@@ -55,6 +55,9 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Останавливает сервер после запуска установки: процесс обязан завершиться сам.</summary>
     private readonly Action? _stopAfterUpdate;
 
+    /// <summary>Ограничение перебора учётных данных — общее на сервер, а не на соединение.</summary>
+    private readonly Core.Security.LoginThrottle? _throttle;
+
     /// <summary>Как сеанс называется в координаторе обновления.</summary>
     private readonly string _ownerId;
 
@@ -67,7 +70,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
     public V2ScreenSession(Stream stream, SessionTokenRegistry tokens, string passwordHash, string address,
         VideoEncoderSettings? settings = null, int frameRate = 15, UpdateCoordinator? updates = null,
         IServerUpdateInstaller? installer = null, Action? stopAfterUpdate = null,
-        CancellationToken serverToken = default)
+        Core.Security.LoginThrottle? throttle = null, CancellationToken serverToken = default)
     {
         _protocol = new ServerCommandProtocol();
         _tokens = tokens;
@@ -94,6 +97,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _updates = updates;
         _installer = installer;
         _stopAfterUpdate = stopAfterUpdate;
+        _throttle = throttle;
         _ownerId = address;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
 
@@ -533,6 +537,10 @@ public sealed class V2ScreenSession : IAsyncDisposable
         MouseButtonKind.XButton1 => 3,
         _ => 4,
     };
+    /// <summary>
+    /// Вход: три способа — пароль сервера, файл-ключ и учётная запись ПК. Проверка каждого
+    /// сводится к тем же помощникам, что и в старом протоколе, поэтому политика одна.
+    /// </summary>
     private async Task HandleLoginAsync(byte[] data)
     {
         if (!BaseCommandData.TryDecode<LoginCommand>(data, out var command, out var error) || command is null)
@@ -541,19 +549,26 @@ public sealed class V2ScreenSession : IAsyncDisposable
             return;
         }
 
-        if (command.LoginType != LoginType.ServerPassword)
+        // Перебор считаем по адресу клиента: блокируем адрес, а не весь сервер.
+        var lockKey = _address;
+        if (_throttle is not null && _throttle.RemainingLockout(lockKey) is { } left)
         {
-            await RejectLoginAsync(LoginStatus.UnsupportedType,
-                $"режим просмотра принимает только пароль сервера, пришло {command.LoginType}").ConfigureAwait(false);
+            await RejectLoginAsync(LoginStatus.LockedOut,
+                $"слишком много неудачных попыток: вход закрыт ещё на {Math.Ceiling(left.TotalSeconds)} с")
+                .ConfigureAwait(false);
             return;
         }
 
-        if (!Core.Security.PasswordHasher.Verify(command.Password, _passwordHash))
+        var (ok, displayName, reject) = VerifyLogin(command);
+        if (!ok)
         {
-            await RejectLoginAsync(LoginStatus.BadCredentials, "неверный пароль сервера").ConfigureAwait(false);
+            var lockedNow = _throttle?.RegisterFailure(lockKey) == true;
+            await RejectLoginAsync(lockedNow ? LoginStatus.LockedOut : LoginStatus.BadCredentials, reject)
+                .ConfigureAwait(false);
             return;
         }
 
+        _throttle?.Reset(lockKey);
         _ticket = _tokens.Issue($"v2-{_address}");
 
         // Сначала результат, потом авторизация: LoginResult разрешён только до входа, а после
@@ -561,7 +576,45 @@ public sealed class V2ScreenSession : IAsyncDisposable
         await _protocol.Send(new LoginResultCommand(LoginStatus.Ok, null, _ticket.Token), _cts.Token)
             .ConfigureAwait(false);
         _protocol.AuthorizeControl();
-        Log.Info($"[{_address}] вход выполнен, токен выдан", nameof(V2ScreenSession));
+        Log.Info($"[{_address}] вход выполнен ({displayName}), токен выдан", nameof(V2ScreenSession));
+    }
+
+    /// <summary>Проверяет данные входа выбранным способом. Возвращает признак, кто вошёл и причину отказа.</summary>
+    private (bool Ok, string Who, string Reject) VerifyLogin(LoginCommand command) => command.LoginType switch
+    {
+        LoginType.ServerPassword => Core.Security.PasswordHasher.Verify(command.Password, _passwordHash)
+            ? (true, "по паролю сервера", string.Empty)
+            : (false, string.Empty, "неверный пароль сервера"),
+
+        LoginType.KeyFile => VerifyKeyFile(command.KeyBytes),
+
+        LoginType.WindowsAccount => Core.Security.WindowsAccountAuth
+            .TryAuthenticateAdmin(command.UserName, command.Password, out var displayName, out var accountError)
+            ? (true, $"по учётной записи {displayName}", string.Empty)
+            : (false, string.Empty, accountError),
+
+        _ => (false, string.Empty, $"способ входа {command.LoginType} не поддерживается"),
+    };
+
+    /// <summary>Файл-ключ: байты должны совпасть с одним из ключей в каталоге данных сервера.</summary>
+    private static (bool Ok, string Who, string Reject) VerifyKeyFile(byte[] keyBytes)
+    {
+        if (keyBytes.Length == 0)
+        {
+            return (false, string.Empty, "файл-ключ не передан");
+        }
+
+        if (!Core.Security.KeyFileStore.IsAcceptableSize(keyBytes.Length))
+        {
+            return (false, string.Empty,
+                $"размер файла-ключа {keyBytes.Length} байт вне пределов " +
+                $"{Core.Security.KeyFileStore.MinBytes}…{Core.Security.KeyFileStore.MaxBytes}");
+        }
+
+        var keys = new Core.Security.KeyFileStore(RcPaths.ServerKeysDirectory);
+        return keys.TryMatch(keyBytes, out var fileName)
+            ? (true, $"по файлу-ключу «{fileName}»", string.Empty)
+            : (false, string.Empty, "файл-ключ не найден на сервере");
     }
 
     private async Task RejectLoginAsync(LoginStatus status, string reason)

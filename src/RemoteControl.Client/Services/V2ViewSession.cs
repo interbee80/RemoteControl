@@ -79,7 +79,7 @@ public sealed class V2ViewSession : IAsyncDisposable
     /// Возвращает готовый сеанс или причину отказа.
     /// </summary>
     public static async Task<(V2ViewSession? Session, string? Error)> ConnectAsync(string host, int port,
-        string password, CancellationToken cancellationToken)
+        LoginCommand login, CancellationToken cancellationToken)
     {
         CommandProtocol? control = null;
         CommandProtocol? video = null;
@@ -104,7 +104,7 @@ public sealed class V2ViewSession : IAsyncDisposable
                 }
             };
 
-            await control.Send(new LoginCommand(password), cancellationToken).ConfigureAwait(false);
+            await control.Send(login, cancellationToken).ConfigureAwait(false);
             var result = await loginResult.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken)
                 .ConfigureAwait(false);
 

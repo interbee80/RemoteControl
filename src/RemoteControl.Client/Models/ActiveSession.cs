@@ -171,9 +171,9 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     }
 
     /// <summary>Подключается и начинает показ экрана.</summary>
-    public async Task ConnectAsync(string password)
+    public async Task ConnectAsync(LoginCommand login)
     {
-        var (session, error) = await V2ViewSession.ConnectAsync(Host, Port, password, CancellationToken.None);
+        var (session, error) = await V2ViewSession.ConnectAsync(Host, Port, login, CancellationToken.None);
         if (session is null)
         {
             Status = $"Не подключено: {error}";
@@ -187,7 +187,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         session.ConfigChanged += OnConfigChanged;
         IsConnected = true;
         Status = "Ожидание кадров…";
-        Log.Info($"Подключено к {Host}:{Port}", nameof(ActiveSession));
+        Log.Info($"Подключено к {Host}:{Port} ({LoginCommandFactory.Describe(login.LoginType)})", nameof(ActiveSession));
 
         // Спрашиваем, с чем сервер работает сейчас: ползунки должны показывать правду,
         // а не умолчания формата.
