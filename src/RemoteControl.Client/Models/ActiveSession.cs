@@ -136,6 +136,37 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         Log.Info($"Подключено к {Host}:{Port}", nameof(ActiveSession));
     }
 
+    /// <summary>
+    /// Отправляет на сервер встроенный пакет обновления. Ход передаётся в строку состояния,
+    /// потому что передача занимает время и без отчёта выглядит как зависание.
+    /// </summary>
+    public async Task<(bool Success, string Message)> UpdateServerAsync()
+    {
+        var session = _session;
+        if (session is null)
+        {
+            return (false, "сеанс не подключён");
+        }
+
+        _timer.Stop();
+        try
+        {
+            var updater = new ServerUpdater(session, progress => Status = progress);
+            var result = await updater.SendEmbeddedPackageAsync(CancellationToken.None);
+            Status = result.Message;
+            return result;
+        }
+        catch (Exception ex)
+        {
+            Status = $"Обновление не отправлено: {ex.Message}";
+            return (false, ex.Message);
+        }
+        finally
+        {
+            _timer.Start();
+        }
+    }
+
     /// <summary>Отправляет нажатие или отпускание кнопки мыши по долям 0..65535.</summary>
     public void SendMouseButton(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
         => Send(protocol => protocol.SendMouseButtonAsync(x, y, button, state));

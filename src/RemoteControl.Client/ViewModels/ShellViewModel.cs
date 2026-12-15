@@ -33,6 +33,7 @@ public sealed class ShellViewModel : ObservableObject
         DeleteCommand = new RelayCommand(parameter => DeleteConnection(parameter as SavedConnection),
             parameter => (parameter as SavedConnection ?? SelectedConnection) is not null);
         CloseSessionCommand = new RelayCommand(parameter => _ = CloseSessionAsync(parameter as ActiveSession));
+        UpdateServerCommand = new RelayCommand(_ => _ = UpdateServerAsync(), _ => ActiveSession?.IsConnected == true);
 
         foreach (var connection in _book.Load())
         {
@@ -92,6 +93,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>Команда «Удалить подключение» (параметр — плитка).</summary>
     public RelayCommand DeleteCommand { get; } = null!;
+
+    /// <summary>Команда «Обновить сервер»: отправляет встроенный пакет обновления.</summary>
+    public RelayCommand UpdateServerCommand { get; } = null!;
 
     /// <summary>Команда «Закрыть подключение».</summary>
     public RelayCommand CloseSessionCommand { get; } = null!;
@@ -223,6 +227,25 @@ public sealed class ShellViewModel : ObservableObject
     }
 
     /// <summary>Закрывает вкладку сессии (или текущую, если вкладка не указана).</summary>
+    /// <summary>Отправляет на сервер встроенный пакет обновления.</summary>
+    public async Task UpdateServerAsync()
+    {
+        var session = ActiveSession;
+        if (session is null)
+        {
+            return;
+        }
+
+        var version = ServerUpdater.EmbeddedVersion;
+        Status = version is null
+            ? "Обновление недоступно: клиент собран без встроенного пакета."
+            : $"Отправляю обновление {version}…";
+
+        var result = await session.UpdateServerAsync();
+        Status = result.Message;
+        UpdateCommands();
+    }
+
     public async Task CloseSessionAsync(ActiveSession? session)
     {
         session ??= ActiveSession;
@@ -288,5 +311,6 @@ public sealed class ShellViewModel : ObservableObject
         EditCommand.Refresh();
         DeleteCommand.Refresh();
         CloseSessionCommand.Refresh();
+        UpdateServerCommand.Refresh();
     }
 }

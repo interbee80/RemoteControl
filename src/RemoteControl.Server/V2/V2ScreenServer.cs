@@ -35,6 +35,10 @@ public sealed class V2ScreenServer
     private readonly VideoEncoderSettings _settings;
     private readonly int _frameRate;
 
+    /// <summary>Обновление: один координатор на процесс, сеансы говорят от своего имени.</summary>
+    private readonly Core.Update.V2.UpdateCoordinator _updates = new(
+        System.IO.Path.Combine(Core.Util.RcPaths.ServerRoot, "updates"));
+
     private TcpListener? _listener;
     private readonly List<Task> _sessions = [];
     private int _activeSessions;
@@ -225,7 +229,7 @@ public sealed class V2ScreenServer
                 stream = ssl;
             }
 
-            var session = new V2ScreenSession(stream, _tokens, _passwordHash, address, _settings, _frameRate,
+            var session = new V2ScreenSession(stream, _tokens, _passwordHash, address, _settings, _frameRate, _updates,
                 cancellationToken);
             Log.Info($"[{address}] подключение принято " +
                      (_certificate is null ? "(без шифрования)" : $"({ssl!.SslProtocol})"),

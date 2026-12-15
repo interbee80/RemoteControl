@@ -19,6 +19,8 @@
                 <MenuItem Header="Подключиться" Command="{Binding ConnectCommand}"/>
             </MenuItem>
             <MenuItem Header="Сеанс">
+                <MenuItem Header="Обновить сервер…" Command="{Binding UpdateServerCommand}"/>
+                <Separator/>
                 <MenuItem Header="Закрыть подключение" Command="{Binding CloseSessionCommand}"
                           CommandParameter="{Binding ActiveSession}"/>
             </MenuItem>

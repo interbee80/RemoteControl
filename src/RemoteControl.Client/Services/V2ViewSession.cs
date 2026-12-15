@@ -26,6 +26,10 @@ namespace RemoteControl.Client.Services;
 public sealed class V2ViewSession : IAsyncDisposable
 {
     private readonly CommandProtocol _control;
+
+    /// <summary>Ответы на заявку обновления и на подтверждение ждёт вызывающий.</summary>
+    private TaskCompletionSource<UpdateDecisionCommand?>? _pendingDecision;
+    private TaskCompletionSource<UpdateResultCommand?>? _pendingResult;
     private readonly CommandProtocol _video;
     private readonly CancellationTokenSource _cts = new();
 
@@ -34,6 +38,7 @@ public sealed class V2ViewSession : IAsyncDisposable
         _control = control;
         _video = video;
         _video.Recv += OnVideoCommand;
+        _control.Recv += OnControlCommand;
 
         // Пинг держит сеанс живым: сервер закрывает соединение, если команды не приходят
         // дольше своего порога простоя.
@@ -195,6 +200,48 @@ public sealed class V2ViewSession : IAsyncDisposable
         => _control.Send(new MouseButtonCommand(x, y, button, state), _cts.Token);
 
     /// <summary>Просит сервер отправить защищённое внимание (Ctrl+Alt+Del).</summary>
+    /// <summary>Команды управляющего соединения: сейчас это только ответы про обновление.</summary>
+    private void OnControlCommand(CommandType type, byte[] data)
+    {
+        if (type == CommandType.UpdateDecision &&
+            BaseCommandData.TryDecode<UpdateDecisionCommand>(data, out var decision, out _))
+        {
+            _pendingDecision?.TrySetResult(decision);
+        }
+        else if (type == CommandType.UpdateResult &&
+                 BaseCommandData.TryDecode<UpdateResultCommand>(data, out var result, out _))
+        {
+            _pendingResult?.TrySetResult(result);
+        }
+    }
+
+    /// <summary>Отправляет заявку на обновление и ждёт решения сервера.</summary>
+    public async Task<UpdateDecisionCommand?> RequestUpdateDecisionAsync(int totalSize,
+        ReadOnlyMemory<byte> sha256, string version, string name, CancellationToken cancellationToken)
+    {
+        _pendingDecision = new TaskCompletionSource<UpdateDecisionCommand?>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        await _control.Send(new UpdateOfferCommand(totalSize, sha256.Span, version, name), cancellationToken)
+            .ConfigureAwait(false);
+        return await _pendingDecision.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Отправляет кусок пакета обновления.</summary>
+    public Task SendUpdateChunkAsync(int transferId, int offset, ReadOnlyMemory<byte> data,
+        CancellationToken cancellationToken)
+        => _control.Send(new UpdateChunkCommand(transferId, offset, data), cancellationToken);
+
+    /// <summary>Подтверждает пакет и ждёт итога применения.</summary>
+    public async Task<UpdateResultCommand?> CommitUpdateAsync(int transferId,
+        CancellationToken cancellationToken)
+    {
+        _pendingResult = new TaskCompletionSource<UpdateResultCommand?>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        await _control.Send(new UpdateCommitCommand(transferId), cancellationToken).ConfigureAwait(false);
+        return await _pendingResult.Task.WaitAsync(TimeSpan.FromSeconds(60), cancellationToken)
+            .ConfigureAwait(false);
+    }
     public Task SendSecureAttentionAsync()
         => _control.Send(new SecureAttentionCommand(), _cts.Token);
 

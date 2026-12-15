@@ -1,5 +1,8 @@
 using RemoteControl.Core.Video;
 using RemoteControl.Core.Protocol.V2.Commands;
+using RemoteControl.Core.Update;
+using RemoteControl.Core.Update.V2;
+using RemoteControl.Core.Util;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Input;
 using RemoteControl.Core.Metrics;
@@ -42,6 +45,12 @@ public sealed class V2ScreenSession : IAsyncDisposable
     private TransferConfig _config = TransferConfig.CreateDefault();
     private readonly HashSet<PressedKey> _pressedKeys = [];
 
+    /// <summary>Координатор обновления — общий на сервер, сеанс только говорит от своего имени.</summary>
+    private readonly UpdateCoordinator? _updates;
+
+    /// <summary>Как сеанс называется в координаторе обновления.</summary>
+    private readonly string _ownerId;
+
     /// <summary>Когда пришла последняя команда — по ней работает сторож простоя.</summary>
     private long _lastCommandMs = Environment.TickCount64;
 
@@ -52,7 +61,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
     private bool _bound;
 
     public V2ScreenSession(Stream stream, SessionTokenRegistry tokens, string passwordHash, string address,
-        VideoEncoderSettings? settings = null, int frameRate = 15, CancellationToken serverToken = default)
+        VideoEncoderSettings? settings = null, int frameRate = 15, UpdateCoordinator? updates = null,
+        CancellationToken serverToken = default)
     {
         _protocol = new CommandProtocol();
         _tokens = tokens;
@@ -60,6 +70,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _address = address;
         _defaultSettings = settings ?? new VideoEncoderSettings { KeyFrameIntervalMs = 2000 };
         _defaultFrameRate = frameRate;
+        _updates = updates;
+        _ownerId = address;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
         _protocol.Init(stream, _cts.Token).GetAwaiter().GetResult();
         _protocol.Recv += OnCommand;
@@ -132,6 +144,18 @@ public sealed class V2ScreenSession : IAsyncDisposable
                     HandleMouseWheel(data);
                     break;
 
+                case CommandType.UpdateOffer:
+                    await HandleUpdateOfferAsync(data).ConfigureAwait(false);
+                    break;
+
+                case CommandType.UpdateChunk:
+                    await HandleUpdateChunkAsync(data).ConfigureAwait(false);
+                    break;
+
+                case CommandType.UpdateCommit:
+                    await HandleUpdateCommitAsync(data).ConfigureAwait(false);
+                    break;
+
                 case CommandType.Bye:
                     _protocol.Close();
                     break;
@@ -143,6 +167,98 @@ public sealed class V2ScreenSession : IAsyncDisposable
         }
     }
 
+    /// <summary>Заявка на обновление: сервер решает, брать ли пакет, и отвечает решением.</summary>
+    private async Task HandleUpdateOfferAsync(byte[] data)
+    {
+        if (_updates is null)
+        {
+            await SendDecisionAsync(UpdateStatus.Denied, 0, "обновление не включено на этом сервере")
+                .ConfigureAwait(false);
+            return;
+        }
+
+        if (!BaseCommandData.TryDecode<UpdateOfferCommand>(data, out var command, out var error) ||
+            command is null)
+        {
+            await SendDecisionAsync(UpdateStatus.Denied, 0, $"заявка не разобрана: {error}")
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var status = _updates.Offer(_ownerId, command.Version, command.TotalSize, command.Sha256,
+            command.Name, BuildVersion.Current, out var ticket, out var reason);
+        var transferId = ticket?.Id ?? 0;
+
+        Log.Info($"[{_address}] обновление: заявка {command.Version} ({command.TotalSize / 1024} КБ) — " +
+                 $"{status}{(reason.Length > 0 ? ": " + reason : string.Empty)}", nameof(V2ScreenSession));
+
+        await SendDecisionAsync(status, transferId,
+            status == UpdateStatus.Accepted ? string.Empty : reason).ConfigureAwait(false);
+    }
+
+    /// <summary>Кусок пакета: принимается по порядку, ответ не ждёт.</summary>
+    private async Task HandleUpdateChunkAsync(byte[] data)
+    {
+        if (_updates is null)
+        {
+            return;
+        }
+
+        if (!BaseCommandData.TryDecode<UpdateChunkCommand>(data, out var command, out var error) ||
+            command is null)
+        {
+            Log.Warn($"[{_address}] кусок обновления не разобран: {error}", nameof(V2ScreenSession));
+            return;
+        }
+
+        var status = _updates.AppendChunk(command.TransferId, command.Offset, command.Data);
+        if (status == UpdateStatus.Accepted)
+        {
+            return;
+        }
+
+        // Отказ посреди передачи: сообщаем и отпускаем передачу, клиент начнёт заново.
+        _updates.Abort(command.TransferId, status);
+        Log.Warn($"[{_address}] обновление остановлено: {status}", nameof(V2ScreenSession));
+        await SendResultAsync(command.TransferId, status, BuildVersion.Current, status.ToString())
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Пакет собран: сервер проверяет его и применяет, клиенту сообщается итог.</summary>
+    private async Task HandleUpdateCommitAsync(byte[] data)
+    {
+        if (_updates is null)
+        {
+            return;
+        }
+
+        if (!BaseCommandData.TryDecode<UpdateCommitCommand>(data, out var command, out var error) ||
+            command is null)
+        {
+            Log.Warn($"[{_address}] подтверждение обновления не разобрано: {error}",
+                nameof(V2ScreenSession));
+            return;
+        }
+
+        var status = _updates.Commit(command.TransferId, out var ticket, out var reason);
+        if (status == UpdateStatus.Applying && ticket is not null)
+        {
+            Log.Info($"[{_address}] обновление принято, применяю {ticket.Version}", nameof(V2ScreenSession));
+        }
+        else
+        {
+            Log.Warn($"[{_address}] обновление не применено: {status} {reason}", nameof(V2ScreenSession));
+        }
+
+        await SendResultAsync(command.TransferId, status, ticket?.Version ?? BuildVersion.Current,
+            reason).ConfigureAwait(false);
+    }
+
+    private Task SendDecisionAsync(UpdateStatus status, int transferId, string reason)
+        => _protocol.Send(new UpdateDecisionCommand(status, transferId, reason), _cts.Token);
+
+    private Task SendResultAsync(int transferId, UpdateStatus status, string version, string reason)
+        => _protocol.Send(new UpdateResultCommand(transferId, status, version, reason), _cts.Token);
     /// <summary>Перемещение указателя: одна запись, без кнопок.</summary>
     private void HandleMouseMove(byte[] data)
     {
