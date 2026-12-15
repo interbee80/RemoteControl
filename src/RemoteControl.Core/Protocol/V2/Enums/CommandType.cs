@@ -115,6 +115,12 @@ public enum CommandType : ushort
     /// <summary>Перемещение указателя без нажатия: координаты.</summary>
     MouseMove = 0x0202,
 
+    /// <summary>Нажатие или отпускание клавиши: VK, скан-код, действие, флаги expanded/system.</summary>
+    Key = 0x0203,
+
+    /// <summary>Защищённое внимание (Ctrl+Alt+Del): команда без данных.</summary>
+    SecureAttention = 0x0204,
+
     // --- 0x002x: настройка передачи данных ---
     /// <summary>Настройка передачи данных: [u8 число полей][поля TLV] (клиент → сервер).</summary>
     ConfigSet = 0x0020,

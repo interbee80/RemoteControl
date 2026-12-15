@@ -34,6 +34,10 @@ public sealed class V2ViewSession : IAsyncDisposable
         _control = control;
         _video = video;
         _video.Recv += OnVideoCommand;
+
+        // Пинг держит сеанс живым: сервер закрывает соединение, если команды не приходят
+        // дольше своего порога простоя.
+        _ = KeepAliveAsync();
     }
 
     /// <summary>Приёмник кадров: буфер пикселей и номер версии для перерисовки.</summary>
@@ -155,6 +159,31 @@ public sealed class V2ViewSession : IAsyncDisposable
     };
 
     /// <summary>Просит опорный кадр (если картинка разошлась).</summary>
+    /// <summary>
+    /// Периодический пинг. Заодно заменяет «сколько молчим» на «сеанс жив» — без него сервер
+    /// закрыл бы простаивающий сеанс по сторожу простоя.
+    /// </summary>
+    private async Task KeepAliveAsync()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), _cts.Token).ConfigureAwait(false);
+                await _control.Send(new PingCommand(), _cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Пинг не отправлен: {ex.Message}", nameof(V2ViewSession));
+                return;
+            }
+        }
+    }
+
     public Task RequestKeyframeAsync(CancellationToken cancellationToken)
         => _video.Send(new VideoKeyframeRequestCommand(), cancellationToken);
 

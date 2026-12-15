@@ -40,6 +40,14 @@ public sealed class V2ScreenSession : IAsyncDisposable
     private ScreenStreamPump? _pump;
     private Task? _pumpTask;
     private TransferConfig _config = TransferConfig.CreateDefault();
+    private readonly HashSet<PressedKey> _pressedKeys = [];
+
+    /// <summary>Когда пришла последняя команда — по ней работает сторож простоя.</summary>
+    private long _lastCommandMs = Environment.TickCount64;
+
+    /// <summary>Простой, после которого сеанс закрывается (клавиши при этом отпускаются).</summary>
+    private const int IdleTimeoutSeconds = 30;
+
     private bool _loggedIn;
     private bool _bound;
 
@@ -56,6 +64,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _protocol.Init(stream, _cts.Token).GetAwaiter().GetResult();
         _protocol.Recv += OnCommand;
         _protocol.Closed += (_, reason) => OnClosed(reason);
+
+        _ = WatchIdleAsync();
     }
 
     /// <summary>Адрес клиента — для журнала.</summary>
@@ -66,6 +76,10 @@ public sealed class V2ScreenSession : IAsyncDisposable
 
     private void OnCommand(CommandType type, byte[] data)
     {
+        // Любая команда — признак живого клиента. Сторож простоя закрывает сеанс, если
+        // клиент замолчал: иначе зажатые клавиши оставались бы нажатыми бесконечно.
+        _lastCommandMs = Environment.TickCount64;
+
         // Обработчик вызывается из цикла приёма: тяжёлое — в отдельную задачу, чтобы не
         // задерживать чтение следующих команд.
         _ = HandleAsync(type, data);
@@ -95,6 +109,21 @@ public sealed class V2ScreenSession : IAsyncDisposable
                     Log.Debug($"[{_address}] запрос опорного кадра (режим просмотра)", nameof(V2ScreenSession));
                     break;
 
+                case CommandType.MouseMove:
+                    HandleMouseMove(data);
+                    break;
+
+                case CommandType.Key:
+                    HandleKey(data);
+                    break;
+
+                case CommandType.SecureAttention:
+                    HandleSecureAttention();
+                    break;
+
+                case CommandType.Ping:
+                    await _protocol.Send(new PongCommand(), _cts.Token).ConfigureAwait(false);
+                    break;
                 case CommandType.MouseButton:
                     HandleMouseButton(data);
                     break;
@@ -114,6 +143,131 @@ public sealed class V2ScreenSession : IAsyncDisposable
         }
     }
 
+    /// <summary>Перемещение указателя: одна запись, без кнопок.</summary>
+    private void HandleMouseMove(byte[] data)
+    {
+        if (!BaseCommandData.TryDecode<MouseMoveCommand>(data, out var command, out var error) ||
+            command is null)
+        {
+            Log.Warn($"[{_address}] перемещение не разобрано: {error}", nameof(V2ScreenSession));
+            return;
+        }
+
+        Inject([InputRecord.MouseMove(command.X, command.Y, Environment.TickCount)], "курсор");
+    }
+
+    /// <summary>
+    /// Нажатие или отпускание клавиши. Сервер делает ровно то, что сказали: повторный Down не
+    /// отсеивается, Up без Down тоже уходит. Реестр нужен только для уборки при разрыве — это
+    /// множество, поэтому сто Down и один Up дают одну запись и один отпуск.
+    /// </summary>
+    private void HandleKey(byte[] data)
+    {
+        if (!BaseCommandData.TryDecode<KeyCommand>(data, out var command, out var error) ||
+            command is null)
+        {
+            Log.Warn($"[{_address}] клавиша не разобрана: {error}", nameof(V2ScreenSession));
+            return;
+        }
+
+        var key = new PressedKey(command.VirtualKey, command.ScanCode, command.Extended, command.System);
+        if (command.Action == KeyAction.Down)
+        {
+            _pressedKeys.Add(key);
+        }
+        else
+        {
+            _pressedKeys.Remove(key);
+        }
+
+        InjectKey(key, command.Action == KeyAction.Down);
+    }
+
+    /// <summary>Защищённое внимание: Ctrl+Alt+Del, только через SendSAS.</summary>
+    private void HandleSecureAttention()
+    {
+        if (!_injector.SendSecureAttention(out var error))
+        {
+            Log.Warn($"[{_address}] защищённое внимание не отправлено: {error}", nameof(V2ScreenSession));
+            return;
+        }
+
+        Log.Info($"[{_address}] защищённое внимание отправлено", nameof(V2ScreenSession));
+    }
+
+    /// <summary>Внедряет одно нажатие или отпускание клавиши.</summary>
+    private void InjectKey(PressedKey key, bool down)
+    {
+        var info = ScreenInfoProvider.Query(captureAllMonitors: true);
+        var sourceRect = ScreenInfoProvider.CaptureRectangle(info);
+        var record = InputRecord.Key(down ? InputKind.KeyDown : InputKind.KeyUp, key.VirtualKey,
+            key.ScanCode, key.Extended, key.System, Environment.TickCount);
+
+        if (!_injector.Inject([record], sourceRect, out var error))
+        {
+            Log.Warn($"[{_address}] клавиша не внедрена: {error}", nameof(V2ScreenSession));
+        }
+    }
+
+    /// <summary>
+    /// Отпускает всё, что осталось нажатым в этом сеансе: без этого клавиша, зажатая в момент
+    /// разрыва, осталась бы нажатой на машине. Множество — значит один отпуск на клавишу,
+    /// сколько бы Down ни пришло.
+    /// </summary>
+    private void ReleasePressedKeys()
+    {
+        if (_pressedKeys.Count == 0)
+        {
+            return;
+        }
+
+        var info = ScreenInfoProvider.Query(captureAllMonitors: true);
+        var sourceRect = ScreenInfoProvider.CaptureRectangle(info);
+        var released = 0;
+
+        foreach (var key in _pressedKeys)
+        {
+            var record = InputRecord.Key(InputKind.KeyUp, key.VirtualKey, key.ScanCode, key.Extended,
+                key.System, Environment.TickCount);
+            if (_injector.Inject([record], sourceRect, out _))
+            {
+                released++;
+            }
+        }
+
+        Log.Info($"[{_address}] отпущено клавиш при закрытии: {released} из {_pressedKeys.Count}",
+            nameof(V2ScreenSession));
+        _pressedKeys.Clear();
+    }
+
+    /// <summary>
+    /// Сторож простоя: нет команд дольше <see cref="IdleTimeoutSeconds"/> — сеанс закрывается
+    /// принудительно, что приводит к Dispose и отпусканию клавиш. Живой клиент присылает Ping.
+    /// </summary>
+    private async Task WatchIdleAsync()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), _cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (Environment.TickCount64 - _lastCommandMs <= IdleTimeoutSeconds * 1000L)
+            {
+                continue;
+            }
+
+            Log.Warn($"[{_address}] команд нет дольше {IdleTimeoutSeconds} с — закрываю сеанс",
+                nameof(V2ScreenSession));
+            _protocol.Close();
+            return;
+        }
+    }
     /// <summary>
     /// Нажатие или отпускание кнопки мыши. Координаты приходят в долях 0..65535 — ровно в том
     /// виде, в каком их ждёт инжектор, поэтому пересчитывать ничего не нужно: он сам
@@ -354,6 +508,10 @@ public sealed class V2ScreenSession : IAsyncDisposable
 
         _pump?.Dispose();
         _source?.Dispose();
+
+        // Уборка ввода: клавиши, зажатые в момент закрытия, отпускаем до закрытия протокола.
+        ReleasePressedKeys();
+
         await _protocol.DisposeAsync().ConfigureAwait(false);
         _cts.Dispose();
     }
