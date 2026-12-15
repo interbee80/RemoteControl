@@ -67,9 +67,14 @@ public sealed class V2ViewSession : IAsyncDisposable
         CommandProtocol? control = null;
         CommandProtocol? video = null;
 
+        // Причина отказа шифрования: если обмен не сложится, она объясняет больше, чем
+        // «сервер не ответил на вход» — именно так выглядит клиент без доступа к хранилищу ключей.
+        string? tlsProblem = null;
+
         try
         {
-            control = await OpenAsync(host, port, cancellationToken).ConfigureAwait(false);
+            control = await OpenAsync(host, port, cancellationToken, problem => tlsProblem = problem)
+                .ConfigureAwait(false);
 
             var loginResult = new TaskCompletionSource<LoginResultCommand?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -139,7 +144,7 @@ public sealed class V2ViewSession : IAsyncDisposable
                 await control.DisposeAsync().ConfigureAwait(false);
             }
 
-            return (null, Describe(ex, host, port));
+            return (null, Describe(ex, host, port, tlsProblem));
         }
     }
 
@@ -147,21 +152,25 @@ public sealed class V2ViewSession : IAsyncDisposable
     /// Переводит типовые сбои подключения в понятный текст: чаще всего дело в том, что сервер
     /// нового протокола не запущен, а на порту отвечает сервер старого.
     /// </summary>
-    private static string Describe(Exception exception, string host, int port) => exception switch
+    private static string Describe(Exception exception, string host, int port, string? tlsProblem)
     {
-        SocketException socket => $"на {host}:{port} никто не слушает ({socket.SocketErrorCode}). " +
-                                  "Для подключения нужен запущенный сервер: RemoteControl.Server.exe " +
-                                  "--screen --port " + port,
+        var hint = string.IsNullOrEmpty(tlsProblem) ? string.Empty : $". Шифрование не поднялось: {tlsProblem}";
+        return exception switch
+        {
+            SocketException socket => $"на {host}:{port} никто не слушает ({socket.SocketErrorCode}). " +
+                                      "Для подключения нужен запущенный сервер: RemoteControl.Server.exe " +
+                                      "--screen --port " + port,
 
-        TimeoutException => $"соединение с {host}:{port} открыто, но сервер не ответил на вход. " +
-                            "Похоже, на этом порту сервер старого протокола: он не понимает вход нового " +
-                            "сервера. Нужен RemoteControl.Server.exe --screen",
+            TimeoutException => $"соединение с {host}:{port} открыто, но сервер не ответил на вход. " +
+                                "Похоже, на этом порту сервер старого протокола: он не понимает вход нового " +
+                                "сервера. Нужен RemoteControl.Server.exe --screen" + hint,
 
-        AuthenticationException or CryptographicException =>
-            $"не удалось договориться о шифровании с {host}:{port}: {exception.Message}",
+            AuthenticationException or CryptographicException =>
+                $"не удалось договориться о шифровании с {host}:{port}: {exception.Message}",
 
-        _ => $"{exception.GetType().Name}: {exception.Message}",
-    };
+            _ => $"{exception.GetType().Name}: {exception.Message}",
+        };
+    }
 
     /// <summary>Просит опорный кадр (если картинка разошлась).</summary>
     /// <summary>
@@ -295,12 +304,28 @@ public sealed class V2ViewSession : IAsyncDisposable
     private void RaiseClosed(string reason) => Closed?.Invoke(reason);
 
     /// <summary>
+    /// Причина отказа TLS вместе с вложенными: у <see cref="AuthenticationException"/> своё
+    /// сообщение — «Authentication failed, see inner exception», и без вложенного в журнале
+    /// не остаётся ничего, по чему можно понять причину.
+    /// </summary>
+    private static string TlsError(Exception exception)
+    {
+        var text = exception.Message;
+        for (var inner = exception.InnerException; inner is not null; inner = inner.InnerException)
+        {
+            text += " ← " + inner.Message;
+        }
+
+        return text;
+    }
+
+    /// <summary>
     /// Открывает соединение: сначала пробует TLS, а если сервер поднят без шифрования (в
     /// ограниченном сеансе нет доступа к хранилищу ключей Windows), подключается открытым
     /// каналом. Режим канала пишется в журнал.
     /// </summary>
     private static async Task<CommandProtocol> OpenAsync(string host, int port,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<string>? reportTlsProblem = null)
     {
         var secure = new TcpClient { NoDelay = true };
         try
@@ -326,7 +351,9 @@ public sealed class V2ViewSession : IAsyncDisposable
         catch (Exception ex) when (ex is AuthenticationException or IOException or CryptographicException)
         {
             secure.Dispose();
-            Log.Warn($"Режим просмотра: TLS не поднялся ({ex.Message}), подключаюсь без шифрования",
+            var problem = TlsError(ex);
+            reportTlsProblem?.Invoke(problem);
+            Log.Warn($"Режим просмотра: TLS не поднялся ({problem}), подключаюсь без шифрования",
                 nameof(V2ViewSession));
 
             var plain = new TcpClient { NoDelay = true };
