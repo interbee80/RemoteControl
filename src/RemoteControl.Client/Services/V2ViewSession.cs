@@ -54,6 +54,23 @@ public sealed class V2ViewSession : IAsyncDisposable
     /// <summary>Геометрия изменилась — окну нужно пересоздать битмап.</summary>
     public event Action<VideoScreenInfoCommand>? ScreenChanged;
 
+    /// <summary>
+    /// Сервер сообщил действующую настройку канала: значения, которые он на самом деле
+    /// применил, и список того, что не принял как есть.
+    /// </summary>
+    public event Action<TransferConfig, IReadOnlyList<ConfigRejection>>? ConfigChanged;
+
+    /// <summary>Меняет настройку канала на ходу: частота кадров, качество и прочие поля.</summary>
+    public Task SendConfigAsync(TransferConfig changes, CancellationToken cancellationToken)
+        => _control.Send(new ConfigSetCommand(changes), cancellationToken);
+
+    /// <summary>
+    /// Спрашивает действующую настройку канала. Пустая настройка ничего не меняет, поэтому
+    /// это безопасный вопрос «с чем ты сейчас работаешь».
+    /// </summary>
+    public Task RequestConfigAsync(CancellationToken cancellationToken)
+        => _control.Send(new ConfigSetCommand(new TransferConfig()), cancellationToken);
+
     /// <summary>Соединение закрыто.</summary>
     public event Action<string>? Closed;
 
@@ -209,7 +226,7 @@ public sealed class V2ViewSession : IAsyncDisposable
         => _control.Send(new MouseButtonCommand(x, y, button, state), _cts.Token);
 
     /// <summary>Просит сервер отправить защищённое внимание (Ctrl+Alt+Del).</summary>
-    /// <summary>Команды управляющего соединения: сейчас это только ответы про обновление.</summary>
+    /// <summary>Команды управляющего соединения: ответы про обновление и состояние канала.</summary>
     private void OnControlCommand(CommandType type, byte[] data)
     {
         if (type == CommandType.UpdateDecision &&
@@ -221,6 +238,12 @@ public sealed class V2ViewSession : IAsyncDisposable
                  BaseCommandData.TryDecode<UpdateResultCommand>(data, out var result, out _))
         {
             _pendingResult?.TrySetResult(result);
+        }
+        else if (type == CommandType.ConfigState &&
+                 BaseCommandData.TryDecode<ConfigStateCommand>(data, out var state, out _) && state is not null)
+        {
+            // Состояние приходит и в ответ на нашу настройку, и само — если сервер поменял её у себя.
+            ConfigChanged?.Invoke(state.Values, state.Rejected);
         }
     }
 

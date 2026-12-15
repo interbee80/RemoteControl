@@ -76,6 +76,26 @@
                 <TabControl.ContentTemplate>
                     <DataTemplate>
                         <DockPanel>
+                            <!-- Канал на ходу: частота кадров и качество меняются ползунками,
+                                 сервер применяет сразу и присылает обратно то, что применил. -->
+                            <Border DockPanel.Dock="Top" Style="{StaticResource ChannelBar}">
+                                <StackPanel Style="{StaticResource ChannelPanel}">
+                                    <TextBlock Text="Кадров/с" Style="{StaticResource ChannelLabel}"/>
+                                    <Slider Style="{StaticResource ChannelSlider}"
+                                            Minimum="1" Maximum="60"
+                                            Value="{Binding FrameRate, Mode=TwoWay}"/>
+                                    <TextBlock Text="{Binding FrameRate}" Style="{StaticResource ChannelValue}"/>
+
+                                    <TextBlock Text="Качество" Style="{StaticResource ChannelLabel}"/>
+                                    <Slider Style="{StaticResource ChannelSlider}"
+                                            Minimum="10" Maximum="95"
+                                            Value="{Binding JpegQuality, Mode=TwoWay}"/>
+                                    <TextBlock Text="{Binding JpegQuality}" Style="{StaticResource ChannelValue}"/>
+
+                                    <TextBlock Text="{Binding ConfigStatus}" Style="{StaticResource ChannelStatus}"/>
+                                </StackPanel>
+                            </Border>
+
                             <Border DockPanel.Dock="Bottom" Style="{StaticResource ScreenStatusBar}">
                                 <StackPanel Style="{StaticResource StackPanelHorizontal}">
                                     <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}"/>

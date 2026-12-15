@@ -22,6 +22,17 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     private readonly DispatcherTimer _timer;
     private readonly KeyboardCapture _keyboard = new();
 
+    /// <summary>
+    /// Отправка настройки канала с задержкой: пока тянут ползунок, значение меняется десятки
+    /// раз в секунду, а серверу нужна одна настройка — та, на которой остановились.
+    /// </summary>
+    private readonly DispatcherTimer _configTimer;
+
+    private int _frameRate = 20;
+    private int _jpegQuality = 70;
+    private bool _applyingConfig;
+    private string _configStatus = "Канал: неизвестно";
+
     private V2ViewSession? _session;
     private WriteableBitmap? _bitmap;
     private long _shownVersion = -1;
@@ -62,6 +73,12 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(40) };
         _timer.Tick += (_, _) => Render();
         _timer.Start();
+
+        _configTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(250),
+        };
+        _configTimer.Tick += (_, _) => SendChannelConfig();
     }
 
     /// <summary>Имя вкладки.</summary>
@@ -87,6 +104,42 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
     /// <summary>Захват ввода включён или выключен — по нему окно запирает курсор.</summary>
     public event Action<bool>? CaptureChanged;
+
+    /// <summary>
+    /// Частота кадров канала. Меняется на ходу: значение уходит на сервер, тот сразу
+    /// перестраивает насос кадров и присылает обратно то, что применил.
+    /// </summary>
+    public int FrameRate
+    {
+        get => _frameRate;
+        set
+        {
+            if (SetProperty(ref _frameRate, value))
+            {
+                QueueConfig();
+            }
+        }
+    }
+
+    /// <summary>Качество JPEG канала: меняется на ходу так же, как частота кадров.</summary>
+    public int JpegQuality
+    {
+        get => _jpegQuality;
+        set
+        {
+            if (SetProperty(ref _jpegQuality, value))
+            {
+                QueueConfig();
+            }
+        }
+    }
+
+    /// <summary>Что сейчас с каналом — для строки состояния.</summary>
+    public string ConfigStatus
+    {
+        get => _configStatus;
+        private set => SetProperty(ref _configStatus, value);
+    }
 
     /// <summary>Клавиатура перехвачена этим сеансом: клавиши уходят на сервер.</summary>
     public bool KeyboardCaptured
@@ -131,9 +184,99 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         _session = session;
         session.ScreenChanged += OnScreenChanged;
         session.Closed += OnClosed;
+        session.ConfigChanged += OnConfigChanged;
         IsConnected = true;
         Status = "Ожидание кадров…";
         Log.Info($"Подключено к {Host}:{Port}", nameof(ActiveSession));
+
+        // Спрашиваем, с чем сервер работает сейчас: ползунки должны показывать правду,
+        // а не умолчания формата.
+        _ = RequestConfigAsync(session);
+    }
+
+    /// <summary>Спрашивает у сервера действующую настройку канала.</summary>
+    private async Task RequestConfigAsync(V2ViewSession session)
+    {
+        try
+        {
+            await session.RequestConfigAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Настройка канала не запрошена: {ex.Message}", nameof(ActiveSession));
+        }
+    }
+
+    /// <summary>Ставит настройку канала в очередь на отправку (ползунок двигают — не спешим).</summary>
+    private void QueueConfig()
+    {
+        if (_applyingConfig || _session is null)
+        {
+            return;
+        }
+
+        _configTimer.Stop();
+        _configTimer.Start();
+    }
+
+    /// <summary>Отправляет накопленную настройку канала на сервер.</summary>
+    private void SendChannelConfig()
+    {
+        _configTimer.Stop();
+        var session = _session;
+        if (session is null)
+        {
+            return;
+        }
+
+        var changes = new TransferConfig { FrameRate = FrameRate, JpegQuality = JpegQuality };
+        _ = SendConfigAsync(session, changes);
+    }
+
+    private async Task SendConfigAsync(V2ViewSession session, TransferConfig changes)
+    {
+        try
+        {
+            await session.SendConfigAsync(changes, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Настройка канала не отправлена: {ex.Message}", nameof(ActiveSession));
+        }
+    }
+
+    /// <summary>
+    /// Сервер прислал действующую настройку: показываем её значения без повторной отправки —
+    /// иначе получился бы бесконечный обмен «клиент поправил, сервер ответил, клиент поправил».
+    /// </summary>
+    private void OnConfigChanged(TransferConfig values, IReadOnlyList<ConfigRejection> rejected)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        dispatcher?.BeginInvoke(() =>
+        {
+            _applyingConfig = true;
+            try
+            {
+                if (values.FrameRate is { } frameRate)
+                {
+                    FrameRate = frameRate;
+                }
+
+                if (values.JpegQuality is { } quality)
+                {
+                    JpegQuality = quality;
+                }
+            }
+            finally
+            {
+                _applyingConfig = false;
+            }
+
+            ConfigStatus = rejected.Count == 0
+                ? $"Канал: {FrameRate} кадров/с, JPEG {JpegQuality}"
+                : $"Канал: {FrameRate} кадров/с, JPEG {JpegQuality}; не принято: " +
+                  string.Join(", ", rejected);
+        });
     }
 
     /// <summary>
@@ -286,6 +429,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _timer.Stop();
+        _configTimer.Stop();
         _keyboard.Dispose();
         if (_session is null)
         {
@@ -296,6 +440,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         _session = null;
         session.ScreenChanged -= OnScreenChanged;
         session.Closed -= OnClosed;
+        session.ConfigChanged -= OnConfigChanged;
         await session.DisposeAsync();
         IsConnected = false;
     }

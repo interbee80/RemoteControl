@@ -42,7 +42,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
     private ScreenVideoSource? _source;
     private ScreenStreamPump? _pump;
     private Task? _pumpTask;
-    private TransferConfig _config = TransferConfig.CreateDefault();
+    /// <summary>Действующая настройка канала: с ней сервер работает и о ней сообщает клиенту.</summary>
+    private TransferConfig _config;
     private readonly HashSet<PressedKey> _pressedKeys = [];
 
     /// <summary>Координатор обновления — общий на сервер, сеанс только говорит от своего имени.</summary>
@@ -74,6 +75,22 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _address = address;
         _defaultSettings = settings ?? new VideoEncoderSettings { KeyFrameIntervalMs = 2000 };
         _defaultFrameRate = frameRate;
+
+        // Настройка канала начинается с того, с чем сервер действительно работает: иначе
+        // клиент, спросив состояние, увидел бы умолчания формата, а не свои настройки.
+        _config = new TransferConfig
+        {
+            FrameRate = Math.Clamp(_defaultFrameRate, TransferConfig.MinFrameRate, TransferConfig.MaxFrameRate),
+            JpegQuality = _defaultSettings.JpegQuality,
+            ScalePercent = 100,
+            CursorRate = 10,
+            CursorEnabled = true,
+            TileSize = _defaultSettings.TileSize,
+            OnlyChangedRegions = _defaultSettings.OnlyChangedRegions,
+            KeyFrameIntervalMs = _defaultSettings.KeyFrameIntervalMs,
+            TargetKbps = 8000,
+            ColorBits = _defaultSettings.ColorBits,
+        };
         _updates = updates;
         _installer = installer;
         _stopAfterUpdate = stopAfterUpdate;
@@ -610,14 +627,26 @@ public sealed class V2ScreenSession : IAsyncDisposable
         }
 
         _config.ApplyFrom(command.Changes);
-        _config.Clamp();
+
+        // Отказы собираем: клиент покажет «значение подрезано», а не будет думать, что
+        // настройка применилась как есть.
+        var rejected = new List<ConfigRejection>();
+        _config.Clamp(rejected);
+        if (rejected.Count > 0)
+        {
+            Log.Warn($"[{_address}] настройка канала: не принято — {string.Join(", ", rejected)}",
+                nameof(V2ScreenSession));
+        }
 
         if (_pump is not null)
         {
             _pump.ApplySettings(BuildSettings(_config), _config.FrameRate ?? _defaultFrameRate);
         }
 
-        await _protocol.Send(new ConfigStateCommand(_config), _cts.Token).ConfigureAwait(false);
+        Log.Info($"[{_address}] канал: кадров {_config.FrameRate}, JPEG {_config.JpegQuality}",
+            nameof(V2ScreenSession));
+
+        await _protocol.Send(new ConfigStateCommand(_config, rejected), _cts.Token).ConfigureAwait(false);
     }
 
     private static VideoEncoderSettings BuildSettings(TransferConfig config) => new()

@@ -62,6 +62,7 @@ public static class SelfTest
             ("Политика сервера: до авторизации только вход, привязка и служебные команды", TestServerCommandPolicy),
             ("Метрики v2: счётчики по типам команд", TestCommandMetrics),
             ("Настройка передачи v2: поля с идентификатором и длиной", TestTransferConfig),
+            ("Настройка канала v2: частота и качество меняются на ходу", TestLiveChannelConfig),
             ("Видео v2: экран, кадр, тайлы и курсор", TestVideoCommands),
             ("Соединения данных v2: привязка по токену", TestDataConnections),
             ("Видео v2 по сокету: кадры, тайлы и сборка картинки", TestVideoStreaming),
@@ -1606,6 +1607,122 @@ public static class SelfTest
     /// кодирование, отказ на обрезанных и недопустимых данных, а также правило «стандартный
     /// вид курсора приходит без картинки».
     /// </summary>
+    /// <summary>
+    /// Настройка канала на ходу: клиент присылает ConfigSet, сервер применяет её к работающему
+    /// сеансу и отвечает ConfigState с тем, что действительно применил.
+    /// </summary>
+    /// <remarks>
+    /// Проверяется весь стык, а не разбор полей: вход, команда настройки, ответ состояния.
+    /// Заодно проверяются два обещания сервера — значения подрезаются по пределам с отчётом,
+    /// и пустая настройка ничего не меняет, а возвращает текущее состояние (по ней клиент
+    /// узнаёт, с чем сервер работает, и ставит ползунки на правду).
+    /// </remarks>
+    private static bool TestLiveChannelConfig() => RunLiveChannelConfigAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunLiveChannelConfigAsync()
+    {
+        const string password = "Канал-1234";
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        TcpClient? clientTcp = null;
+        TcpClient? serverTcp = null;
+        CommandProtocol? control = null;
+        V2.V2ScreenSession? session = null;
+
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            clientTcp = new TcpClient { NoDelay = true };
+            await clientTcp.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+            serverTcp = await listener.AcceptTcpClientAsync(cts.Token);
+
+            session = new V2.V2ScreenSession(serverTcp.GetStream(), new SessionTokenRegistry(),
+                PasswordHasher.Hash(password), "самотест канала", null, 12, null);
+
+            control = new ClientCommandProtocol();
+            await control.Init(clientTcp.GetStream(), cts.Token);
+
+            var login = new TaskCompletionSource<LoginResultCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var state = new TaskCompletionSource<ConfigStateCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            control.Recv += (type, data) =>
+            {
+                if (type == CommandType.LoginResult &&
+                    BaseCommandData.TryDecode<LoginResultCommand>(data, out var loginResult, out _))
+                {
+                    login.TrySetResult(loginResult);
+                }
+                else if (type == CommandType.ConfigState &&
+                         BaseCommandData.TryDecode<ConfigStateCommand>(data, out var config, out _))
+                {
+                    state.TrySetResult(config);
+                }
+            };
+
+            await control.Send(new LoginCommand(password), cts.Token);
+            var loginAnswer = await login.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(loginAnswer?.IsSuccess == true, $"вход не выполнен: {loginAnswer?.Status} {loginAnswer?.Text}");
+
+            async Task<ConfigStateCommand?> ApplyAsync(TransferConfig changes)
+            {
+                state = new TaskCompletionSource<ConfigStateCommand?>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                await control.Send(new ConfigSetCommand(changes), cts.Token);
+                return await state.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            }
+
+            // 1. Пустая настройка — вопрос «с чем работаешь»: сервер отвечает своими значениями
+            //    (частота сеанса 12, качество по умолчанию), ничего не меняя.
+            var current = await ApplyAsync(new TransferConfig());
+            Assert(current is not null, "сервер не ответил на запрос состояния канала");
+            Assert(current!.Values.FrameRate == 12, $"частота сеанса: {current.Values.FrameRate} вместо 12");
+            Assert(current.Values.JpegQuality is > 0, "качество в состоянии канала не заполнено");
+            var defaultQuality = current.Values.JpegQuality;
+
+            // 2. Настройка на ходу применяется как есть.
+            var applied = await ApplyAsync(new TransferConfig { FrameRate = 30, JpegQuality = 40 });
+            Assert(applied is not null, "сервер не ответил на настройку канала");
+            Assert(applied!.Values.FrameRate == 30, $"частота после настройки: {applied.Values.FrameRate}");
+            Assert(applied.Values.JpegQuality == 40, $"качество после настройки: {applied.Values.JpegQuality}");
+            Assert(applied.Rejected.Count == 0, $"настройка в пределах отвергнута: {string.Join(", ", applied.Rejected)}");
+
+            // 3. За пределами — подрезается по границам, и об этом сказано.
+            var clamped = await ApplyAsync(new TransferConfig { FrameRate = 999, JpegQuality = 5 });
+            Assert(clamped is not null, "сервер не ответил на настройку вне пределов");
+            Assert(clamped!.Values.FrameRate == TransferConfig.MaxFrameRate,
+                $"частота не подрезана: {clamped.Values.FrameRate}");
+            Assert(clamped.Values.JpegQuality == TransferConfig.MinJpegQuality,
+                $"качество не подрезано: {clamped.Values.JpegQuality}");
+            Assert(clamped.Rejected.Count == 2, $"отказы не перечислены: {string.Join(", ", clamped.Rejected)}");
+
+            // 4. Пустая настройка после смены возвращает уже новые значения: состояние живёт
+            //    в сеансе, а не в команде.
+            var after = await ApplyAsync(new TransferConfig());
+            Assert(after!.Values.FrameRate == TransferConfig.MaxFrameRate &&
+                   after.Values.JpegQuality == TransferConfig.MinJpegQuality,
+                $"состояние после смены: {after.Values.FrameRate} кадров/с, JPEG {after.Values.JpegQuality}");
+            Assert(defaultQuality != after.Values.JpegQuality, "качество не изменилось — проверка ничего не проверила");
+            return true;
+        }
+        finally
+        {
+            if (control is not null)
+            {
+                await control.DisposeAsync();
+            }
+
+            if (session is not null)
+            {
+                await session.DisposeAsync();
+            }
+
+            clientTcp?.Dispose();
+            serverTcp?.Dispose();
+            listener.Stop();
+        }
+    }
     private static bool TestVideoCommands()
     {
         // 1. Геометрия экрана.
