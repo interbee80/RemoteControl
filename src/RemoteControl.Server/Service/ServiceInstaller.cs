@@ -43,7 +43,8 @@ internal static class ServiceInstaller
         }
     }
 
-    public static (bool Success, string Message) Install(string binaryPath, string serviceName = DefaultServiceName)
+    public static (bool Success, string Message) Install(string binaryPath, string serviceName = DefaultServiceName,
+        string? arguments = null)
     {
         var scm = Scm.OpenSCManager(null, null, Scm.SC_MANAGER_CREATE_SERVICE | Scm.SC_MANAGER_CONNECT);
         if (scm == IntPtr.Zero)
@@ -66,7 +67,7 @@ internal static class ServiceInstaller
                 Scm.SERVICE_WIN32_OWN_PROCESS,
                 Scm.SERVICE_AUTO_START,
                 Scm.SERVICE_ERROR_NORMAL,
-                $"\"{binaryPath}\"",
+                arguments is null ? $"\"{binaryPath}\"" : $"\"{binaryPath}\" {arguments}",
                 null,
                 IntPtr.Zero,
                 null,

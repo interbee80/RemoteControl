@@ -18,6 +18,22 @@ internal static class Program
     {
         try
         {
+            // Служба нового протокола: отдельные входы установки, удаления и работы под SCM.
+            if (V2.V2ServiceMode.IsInstallRequested(args))
+            {
+                return V2.V2ServiceMode.Install(args);
+            }
+
+            if (V2.V2ServiceMode.IsUninstallRequested(args))
+            {
+                return V2.V2ServiceMode.Uninstall();
+            }
+
+            if (V2.V2ServiceMode.IsServiceRequested(args))
+            {
+                return V2.V2ServiceMode.Run();
+            }
+
             // Пакет обновления собирается тем же кодом, что применяет его на сервере:
             // так формат не разъедется между сборкой и установкой.
             if (args.Any(argument =>
@@ -94,9 +110,10 @@ internal static class Program
 
         if (!LegacyProtocolEnabled && !isSelfTest)
         {
-            var message = "Старый протокол (v1) отключён. Сервер работает только на новом: " +
-                          "--v2-screen [--port 7451] [--password «пароль»]. " +
-                          "Код v1 остаётся в проекте, но не запускается.";
+            var message = "Старый протокол (v1) отключён, сервер работает только на новом." + Environment.NewLine +
+                          "  Проверка в консоли:  --v2-screen [--port 7451] [--password «пароль»]" + Environment.NewLine +
+                          "  Установить службу:   --v2-install  (права администратора)" + Environment.NewLine +
+                          "  Удалить службу:      --v2-uninstall";
             Log.Warn(message, category: "SERVER");
             Console.Error.WriteLine(message);
             return 2;
