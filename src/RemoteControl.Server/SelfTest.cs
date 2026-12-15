@@ -57,6 +57,7 @@ public static class SelfTest
             ("Перехват клавиш: подавление только по правилам и без потери клавиатуры", TestKeyboardSuppression),
             ("Кадрирование канала: приём и отправка одновременно, под нагрузкой", TestChannelFraming),
             ("Команды v2: формат [тип][длина][данные] и IProtocol по TCP", TestCommandProtocol),
+            ("Команды v2: пришедшая до подписчика команда не теряется", TestEarlyCommandIsKept),
             ("Вход v2: три способа, кодирование и разбор команды", TestLoginCommands),
             ("Вход v2: без входа других команд нет — шлюз и TCP", TestLoginGate),
             ("Метрики v2: счётчики по типам команд", TestCommandMetrics),
@@ -2093,6 +2094,73 @@ public static class SelfTest
     /// освобождает обновление, что отключение владельца не оставляет сервер «занятым» и что
     /// пакет не новее установленного не принимается.
     /// </summary>
+    /// <summary>
+    /// Команда, пришедшая до первого подписчика, не теряется.
+    /// </summary>
+    /// <remarks>
+    /// Повторное подключение к тому же серверу заканчивалось «соединение открыто, но сервер не
+    /// ответил на вход»: клиент отправляет вход сразу после рукопожатия, команда приходила в окно
+    /// между запуском цикла приёма и подпиской сеанса — и пропадала. Теперь протокол придерживает
+    /// такие команды и отдаёт их при подписке. Проверяется именно стык: протокол без обработчика
+    /// принимает команду, обработчик подключается позже и обязан её получить.
+    /// </remarks>
+    private static bool TestEarlyCommandIsKept() => RunEarlyCommandIsKeptAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunEarlyCommandIsKeptAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+        CommandProtocol? server = null;
+        CommandProtocol? client = null;
+        try
+        {
+            var serverTcp = new TcpClient { NoDelay = true };
+            var connect = serverTcp.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+            var accepted = await listener.AcceptTcpClientAsync(cts.Token);
+            await connect;
+
+            // Приём запущен, подписчика нет: команда обязана придержаться, а не пропасть.
+            server = new CommandProtocol();
+            await server.Init(accepted.GetStream(), cts.Token);
+
+            client = new CommandProtocol();
+            await client.Init(serverTcp.GetStream(), cts.Token);
+            await client.Send(new PingCommand(), cts.Token);
+
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (server.ReceivedCommands == 0 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20, cts.Token);
+            }
+
+            Assert(server.ReceivedCommands == 1, $"протокол принял {server.ReceivedCommands} команд, ожидалась 1");
+
+            var delivered = new TaskCompletionSource<CommandType>(TaskCreationOptions.RunContinuationsAsynchronously);
+            server.Recv += (type, _) => delivered.TrySetResult(type);
+
+            var received = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
+            Assert(received == CommandType.Ping, $"при подписке пришла команда {received}, ожидался Ping");
+            return true;
+        }
+        finally
+        {
+            if (client is not null)
+            {
+                await client.DisposeAsync();
+            }
+
+            if (server is not null)
+            {
+                await server.DisposeAsync();
+            }
+
+            listener.Stop();
+        }
+    }
+
     private static bool TestUpdateCoordinator()
     {
         var root = Path.Combine(Path.GetTempPath(), "rcv2-update-" + Guid.NewGuid().ToString("N"));

@@ -82,9 +82,13 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _stopAfterUpdate = stopAfterUpdate;
         _ownerId = address;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
-        _protocol.Init(stream, _cts.Token).GetAwaiter().GetResult();
+
+        // Подписка строго до запуска приёма. Клиент отправляет вход сразу после рукопожатия,
+        // и команда, попавшая в окно между Init и подпиской, раньше пропадала: сервер молчал,
+        // а повторное подключение к тому же серверу заканчивалось «сервер не ответил на вход».
         _protocol.Recv += OnCommand;
         _protocol.Closed += (_, reason) => OnClosed(reason);
+        _protocol.Init(stream, _cts.Token).GetAwaiter().GetResult();
 
         _ = WatchIdleAsync();
     }

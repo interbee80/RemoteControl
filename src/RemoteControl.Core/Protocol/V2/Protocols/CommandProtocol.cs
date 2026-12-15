@@ -38,8 +38,63 @@ public sealed class CommandProtocol : IProtocol
     private long _receivedCommands;
     private long _receivedBytes;
 
+    /// <summary>
+    /// Команды, пришедшие до первого подписчика. Цикл приёма стартует в <see cref="Init"/>,
+    /// а подписка идёт следующей строкой вызывающего кода — в это окно попадает первая команда
+    /// соединения (обычно вход), и раньше она пропадала молча.
+    /// </summary>
+    private readonly Queue<ReceivedCommand> _unhandled = new();
+
+    /// <summary>Предел придержанных команд: подписчик подключается сразу, копить нечего.</summary>
+    private const int MaxUnhandledCommands = 64;
+
+    private readonly object _recvGate = new();
+    private CommandReceivedHandler? _recvHandler;
+
     /// <inheritdoc />
-    public event CommandReceivedHandler? Recv;
+    /// <remarks>
+    /// Подписка отдаёт и то, что уже пришло до неё: команда, отправленная сразу после
+    /// подключения, не должна теряться.
+    /// </remarks>
+    public event CommandReceivedHandler? Recv
+    {
+        add
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            ReceivedCommand[] pending;
+            lock (_recvGate)
+            {
+                _recvHandler += value;
+                if (_unhandled.Count == 0)
+                {
+                    return;
+                }
+
+                pending = _unhandled.ToArray();
+                _unhandled.Clear();
+            }
+
+            // Отдаём вне блокировки: обработчик вправе подписываться и отписываться сам.
+            foreach (var command in pending)
+            {
+                Log.Debug($"Команда {command.Type} пришла до подписчика — отдаю при подписке",
+                    nameof(CommandProtocol));
+                Deliver(value, command.Type, command.Data);
+            }
+        }
+
+        remove
+        {
+            lock (_recvGate)
+            {
+                _recvHandler -= value;
+            }
+        }
+    }
 
     /// <summary>Соединение завершено. <c>null</c> — штатное закрытие, иначе причина.</summary>
     public event Action<CommandProtocol, Exception?>? Closed;
@@ -236,12 +291,28 @@ public sealed class CommandProtocol : IProtocol
     /// </summary>
     private void RaiseRecv(CommandType type, byte[] data)
     {
-        var handler = Recv;
-        if (handler is null)
+        CommandReceivedHandler? handler;
+        lock (_recvGate)
         {
-            return;
+            handler = _recvHandler;
+            if (handler is null)
+            {
+                // Придержать, а не выбросить: потерянный вход выглядит как «сервер не ответил».
+                if (_unhandled.Count >= MaxUnhandledCommands)
+                {
+                    _unhandled.Dequeue();
+                }
+
+                _unhandled.Enqueue(new ReceivedCommand(type, data));
+                return;
+            }
         }
 
+        Deliver(handler, type, data);
+    }
+
+    private static void Deliver(CommandReceivedHandler handler, CommandType type, byte[] data)
+    {
         try
         {
             handler(type, data);
