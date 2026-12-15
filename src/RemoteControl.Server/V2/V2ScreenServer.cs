@@ -78,6 +78,20 @@ public sealed class V2ScreenServer
         }
     }
 
+    /// <summary>Уровень журнала из <c>--log-level trace|debug|info|warning|error</c>.</summary>
+    private static LogLevel ReadLogLevel(string[] args)
+    {
+        var value = ReadValue(args, "--log-level");
+        return value?.ToLowerInvariant() switch
+        {
+            "trace" => LogLevel.Trace,
+            "debug" => LogLevel.Debug,
+            "warning" => LogLevel.Warning,
+            "error" => LogLevel.Error,
+            _ => LogLevel.Info,
+        };
+    }
+
     /// <summary>Запрошен ли режим просмотра в командной строке.</summary>
     public static bool IsRequested(string[] args)
         => args.Any(argument => string.Equals(argument, "--v2-screen", StringComparison.OrdinalIgnoreCase));
@@ -96,7 +110,7 @@ public sealed class V2ScreenServer
             Console.WriteLine($"Пароль не задан — сгенерирован: {password}");
         }
 
-        Log.Configure(Path.Combine(Path.GetTempPath(), "RemoteControl-v2-logs"), "v2-screen", LogLevel.Info,
+        Log.Configure(Path.Combine(Path.GetTempPath(), "RemoteControl-v2-logs"), "v2-screen", ReadLogLevel(args),
             echoToConsole: true);
 
         var certificate = TryCreateCertificate(out var certificateError);

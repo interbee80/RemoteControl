@@ -25,6 +25,10 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     private WriteableBitmap? _bitmap;
     private long _shownVersion = -1;
     private int _framesShown;
+    private long _lastMoveSentMs;
+
+    /// <summary>Минимальный интервал между перемещениями указателя.</summary>
+    private const int MoveIntervalMs = 15;
     private string _status = "Подключение…";
     private ImageSource? _image;
     private bool _isConnected;
@@ -91,6 +95,22 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     public void SendMouseButton(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
         => Send(protocol => protocol.SendMouseButtonAsync(x, y, button, state));
 
+    /// <summary>
+    /// Отправляет перемещение указателя. Перемещений в разы больше, чем кликов, поэтому частота
+    /// ограничена: чаще раза в 15 мс не отправляем, промежуточные точки отбрасываем — на экране
+    /// это не видно, а поток команд не забивается.
+    /// </summary>
+    public void SendMouseMove(ushort x, ushort y)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastMoveSentMs < MoveIntervalMs)
+        {
+            return;
+        }
+
+        _lastMoveSentMs = now;
+        Send(protocol => protocol.SendMouseMoveAsync(x, y));
+    }
     /// <summary>Отправляет прокрутку колеса в точке по долям 0..65535.</summary>
     public void SendMouseWheel(ushort x, ushort y, int delta)
         => Send(protocol => protocol.SendMouseWheelAsync(x, y, delta));

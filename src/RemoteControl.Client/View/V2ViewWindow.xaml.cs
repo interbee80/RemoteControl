@@ -158,6 +158,13 @@ public partial class V2ViewWindow : Window
         }
     }
 
+    private void OnScreenMouseMove(object sender, MouseEventArgs e)
+    {
+        if (ScreenPointer.TryMap(ScreenImage, e.GetPosition(ScreenImage), out var x, out var y))
+        {
+            _session?.SendMouseMoveAsync(x, y);
+        }
+    }
     private void OnScreenMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (ScreenPointer.ToMouseButtonKind(e.ChangedButton) is not { } button ||

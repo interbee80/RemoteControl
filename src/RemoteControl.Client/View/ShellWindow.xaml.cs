@@ -38,6 +38,18 @@ public partial class ShellWindow : Window
         Closed += async (_, _) => await _viewModel.ShutdownAsync();
     }
 
+    private void OnScreenMouseMove(object sender, MouseEventArgs e)
+    {
+        if (sender is not Image image || image.DataContext is not ActiveSession session)
+        {
+            return;
+        }
+
+        if (ScreenPointer.TryMap(image, e.GetPosition(image), out var x, out var y))
+        {
+            session.SendMouseMove(x, y);
+        }
+    }
     private void OnScreenMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is not Image image || image.DataContext is not ActiveSession session)

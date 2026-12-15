@@ -194,6 +194,9 @@ public sealed class V2ViewSession : IAsyncDisposable
     public Task SendMouseButtonAsync(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
         => _control.Send(new MouseButtonCommand(x, y, button, state), _cts.Token);
 
+    /// <summary>Отправляет перемещение указателя (координаты — те же доли 0..65535).</summary>
+    public Task SendMouseMoveAsync(ushort x, ushort y)
+        => _control.Send(new MouseMoveCommand(x, y), _cts.Token);
     /// <summary>Отправляет прокрутку колеса в точке (координаты — те же доли).</summary>
     public Task SendMouseWheelAsync(ushort x, ushort y, int delta)
         => _control.Send(new MouseWheelCommand(x, y, delta), _cts.Token);
