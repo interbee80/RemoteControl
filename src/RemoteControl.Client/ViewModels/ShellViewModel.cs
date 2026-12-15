@@ -114,12 +114,12 @@ public sealed class ShellViewModel : ObservableObject
         }
 
         // Пароля нет — просим параметры, и если их сохранили, подключаемся уже с ними.
-        if (!target.HasPassword)
+        if (!target.HasCredentials)
         {
             var edited = EditConnection(target);
             if (edited is null)
             {
-                Status = "Пароль не задан: откройте параметры подключения.";
+                Status = "Нет данных для входа: откройте параметры подключения.";
                 return;
             }
 
@@ -196,6 +196,9 @@ public sealed class ShellViewModel : ObservableObject
         target.Name = values.Name;
         target.Host = values.Host;
         target.Port = values.Port;
+        target.LoginType = values.LoginType;
+        target.UserName = values.UserName;
+        target.KeyBase64 = values.KeyBase64;
         target.Password = values.Password;
 
         SelectedConnection = target;
