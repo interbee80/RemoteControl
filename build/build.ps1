@@ -16,6 +16,7 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
 
+    # Оставлен ради совместимости: публикация в out\ теперь идёт на каждой сборке.
     [switch]$Publish,
 
     # Поднять версию перед сборкой и записать её в version.txt.
@@ -57,6 +58,28 @@ function Add-Bump([string]$current, [string]$kind) {
     }
 
     return ($parts[0..2] -join '.')
+}
+
+# Есть ли в собранном клиенте встроенный пакет обновления сервера.
+# Смотрим имя ресурса прямо в сборке: проверка не зависит от того, чем упакован пакет,
+# и ловит случай «клиент собран без него» — иначе это выяснится только в интерфейсе.
+function Test-ClientUpdatePackage([string]$assemblyPath) {
+    if (-not (Test-Path $assemblyPath)) { return $false }
+
+    $needle = [System.Text.Encoding]::UTF8.GetBytes('RemoteControl.Server.Update.zip')
+    $bytes = [System.IO.File]::ReadAllBytes($assemblyPath)
+    for ($i = 0; $i -le $bytes.Length - $needle.Length; $i++) {
+        if ($bytes[$i] -ne $needle[0]) { continue }
+
+        $same = $true
+        for ($j = 1; $j -lt $needle.Length; $j++) {
+            if ($bytes[$i + $j] -ne $needle[$j]) { $same = $false; break }
+        }
+
+        if ($same) { return $true }
+    }
+
+    return $false
 }
 
 $currentVersion = Read-Version
@@ -174,25 +197,37 @@ try {
         }
     }
 
-    if ($Publish) {
-        $serverOut = Join-Path $OutputDirectory 'Server'
-        $clientOut = Join-Path $OutputDirectory 'Client'
+    # Публикация в out\ — на каждой сборке, а не только с ключом -Publish. Причина: клиент
+    # носит внутри пакет обновления сервера, и если папка out\Client осталась от прошлой
+    # сборки, пакет в ней старее version.txt — сервер ответит «версия не новее установленной»,
+    # и обновление не встанет. Пусть папка всегда соответствует текущей версии.
+    $serverOut = Join-Path $OutputDirectory 'Server'
+    $clientOut = Join-Path $OutputDirectory 'Client'
 
-        Write-Host "Публикация сервера в $serverOut" -ForegroundColor Cyan
-        dotnet publish (Join-Path $root 'src\RemoteControl.Server\RemoteControl.Server.csproj') `
-            -c $Configuration -o $serverOut --nologo $versionArgument $env:ServerUpdatePackageArgument
-        if ($LASTEXITCODE -ne 0) { throw 'Публикация сервера не удалась.' }
+    Write-Host "Публикация сервера в $serverOut" -ForegroundColor Cyan
+    dotnet publish (Join-Path $root 'src\RemoteControl.Server\RemoteControl.Server.csproj') `
+        -c $Configuration -o $serverOut --nologo $versionArgument $env:ServerUpdatePackageArgument
+    if ($LASTEXITCODE -ne 0) { throw 'Публикация сервера не удалась.' }
 
-        Write-Host "Публикация клиента в $clientOut" -ForegroundColor Cyan
-        dotnet publish (Join-Path $root 'src\RemoteControl.Client\RemoteControl.Client.csproj') `
-            -c $Configuration -o $clientOut --nologo $versionArgument $env:ServerUpdatePackageArgument
-        if ($LASTEXITCODE -ne 0) { throw 'Публикация клиента не удалась.' }
+    Write-Host "Публикация клиента в $clientOut" -ForegroundColor Cyan
+    dotnet publish (Join-Path $root 'src\RemoteControl.Client\RemoteControl.Client.csproj') `
+        -c $Configuration -o $clientOut --nologo $versionArgument $env:ServerUpdatePackageArgument
+    if ($LASTEXITCODE -ne 0) { throw 'Публикация клиента не удалась.' }
 
-        Copy-Item (Join-Path $PSScriptRoot 'install-server.ps1') $serverOut -Force
-        Copy-Item (Join-Path $PSScriptRoot 'uninstall-server.ps1') $serverOut -Force
-        Copy-Item (Join-Path $PSScriptRoot 'make-key.ps1') $serverOut -Force
-        Write-Host "Готово: $OutputDirectory" -ForegroundColor Green
+    Copy-Item (Join-Path $PSScriptRoot 'install-server.ps1') $serverOut -Force
+    Copy-Item (Join-Path $PSScriptRoot 'uninstall-server.ps1') $serverOut -Force
+    Copy-Item (Join-Path $PSScriptRoot 'make-key.ps1') $serverOut -Force
+
+    # Пакет обязан оказаться внутри клиента: проверить это на сборке дешевле, чем узнать
+    # в интерфейсе «встроенного пакета обновления нет».
+    if (Test-ClientUpdatePackage (Join-Path $clientOut 'RemoteControl.Client.dll')) {
+        Write-Host "  Пакет обновления в клиенте: есть (версия $currentVersion)" -ForegroundColor Gray
     }
+    else {
+        Write-Host '  Внимание: в собранном клиенте нет пакета обновления — обновление сервера из клиента будет недоступно.' -ForegroundColor Yellow
+    }
+
+    Write-Host "Готово: $OutputDirectory" -ForegroundColor Green
 }
 finally {
     Pop-Location

@@ -18,7 +18,7 @@
 ```powershell
 # Из корня репозитория. Ключ -Bump поднимает версию (patch|minor|major),
 # -Version 1.2.0 задаёт её явно, без ключей собирается текущая версия.
-.\build\build.ps1 -Configuration Release -Publish -Bump patch
+.\build\build.ps1 -Configuration Release -Bump patch
 
 # Результат:
 #   out\Server\  — RemoteControl.Server.exe, RemoteControl.Core.dll, скрипты
@@ -362,7 +362,7 @@ Get-Content 'C:\ProgramData\RemoteControl\logs\remotecontrol.log' -Tail 40
 # 1. Собрать новую версию и упаковать её (на машине разработки).
 #    -Bump patch|minor|major поднимает версию в version.txt — это обязательно:
 #    обновление ставится только если версия пакета новее установленной
-.\build\build.ps1 -Configuration Release -Publish -Bump patch
+.\build\build.ps1 -Configuration Release -Bump patch
 .\out\Server\RemoteControl.Server.exe --make-package --source .\out\Server --out update.zip
 ```
 
@@ -372,6 +372,12 @@ Get-Content 'C:\ProgramData\RemoteControl\logs\remotecontrol.log' -Tail 40
 
 Пакет — обычный zip: файлы программы плюс `update.json` с версией и SHA-256 каждого файла.
 Размер ~300 КБ, дробить передачу не нужно.
+
+Пакет встраивается в клиент **только сборкой `build\build.ps1`** (она же кладёт готовый клиент
+в `out\Client`). Клиент, собранный из IDE (Rider, Visual Studio) или простым `dotnet build`,
+пакета не содержит: «Обновить сервер…» в нём честно сообщит «встроенного пакета обновления
+нет». Если нужен пакет в IDE-сборке — соберите её с тем же свойством:
+`dotnet build -p:ServerUpdatePackage=out\update.zip`.
 
 ```powershell
 # 2. В клиенте: «Обновить сервер…» — в верхнем меню «Сеанс» (для открытого сеанса) или

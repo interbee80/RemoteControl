@@ -43,7 +43,7 @@ RemoteControl/
 ```powershell
 # 1. Сборка (офлайн, без NuGet). Версия хранится в version.txt и поднимается
 #    ключом -Bump: patch|minor|major (или задаётся явно: -Version 1.2.0)
-.\build\build.ps1 -Configuration Release -Publish -Bump patch
+.\build\build.ps1 -Configuration Release -Bump patch
 
 # 2. Установка сервера — один exe, который всё делает сам:
 #    запустите out\Server\RemoteControl.Server.exe (двойной щелчок) и выберите «1»,
@@ -61,7 +61,7 @@ RemoteControl/
 # 5. Обновление сервера одной кнопкой из клиента:
 #    версия пакета берётся из сборки, поэтому сборку делают с -Bump,
 #    затем в сеансе нажать «Обновить сервер…» и выбрать zip
-.\build\build.ps1 -Configuration Release -Publish -Bump patch
+.\build\build.ps1 -Configuration Release -Bump patch
 .\out\Server\RemoteControl.Server.exe --make-package --source .\out\Server --out update-1.1.0.zip
 
 # Портативный режим: профили и журналы клиента — вне %AppData%
