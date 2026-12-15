@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 
-namespace RemoteControl.Client.Services;
+namespace RemoteControl.Client.Extension;
 
 /// <summary>
 /// Тёмный заголовок окна. Палитра клиента тёмная, а системный заголовок Windows

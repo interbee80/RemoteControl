@@ -1,8 +1,8 @@
 using System.Windows.Input;
 
-namespace RemoteControl.Client.Shell;
+namespace RemoteControl.Core.Mvvm;
 
-/// <summary>Простая команда интерфейса: делегат и признак доступности.</summary>
+/// <summary>Команда интерфейса: делегат и признак доступности.</summary>
 public sealed class RelayCommand : ICommand
 {
     private readonly Action<object?> _execute;

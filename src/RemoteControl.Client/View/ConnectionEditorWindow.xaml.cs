@@ -1,6 +1,8 @@
+using RemoteControl.Client.Models;
+using RemoteControl.Client.Extension;
 using System.Windows;
 
-namespace RemoteControl.Client.Shell;
+namespace RemoteControl.Client.View;
 
 /// <summary>
 /// Окно параметров подключения: имя, адрес, порт, пароль.
@@ -16,7 +18,7 @@ public partial class ConnectionEditorWindow : Window
     private ConnectionEditorWindow()
     {
         InitializeComponent();
-        Services.WindowChrome.UseDarkTitleBar(this);
+        this.Ext();
     }
 
     private SavedConnection? Result { get; set; }

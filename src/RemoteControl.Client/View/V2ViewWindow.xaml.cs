@@ -1,3 +1,5 @@
+using RemoteControl.Client.Services;
+using RemoteControl.Client.Extension;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -5,7 +7,7 @@ using System.Windows.Threading;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
-namespace RemoteControl.Client.V2;
+namespace RemoteControl.Client.View;
 
 /// <summary>
 /// Окно быстрого просмотра: адрес, порт и пароль в строке сверху, ниже — экран удалённой
@@ -30,7 +32,7 @@ public partial class V2ViewWindow : Window
     private V2ViewWindow(string host, int port, string password)
     {
         InitializeComponent();
-        Services.WindowChrome.UseDarkTitleBar(this);
+        this.Ext();
 
         if (!string.IsNullOrWhiteSpace(host))
         {

@@ -1,3 +1,4 @@
+using RemoteControl.Core.Mvvm;
 using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -11,7 +12,7 @@ using RemoteControl.Core.Protocol.V2.Extensions;
 using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Video.V2;
 
-namespace RemoteControl.Client.V2;
+namespace RemoteControl.Client.Services;
 
 /// <summary>
 /// Сеанс просмотра экрана по протоколу v2: вход по паролю на управляющем соединении, привязка

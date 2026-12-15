@@ -1,7 +1,11 @@
+using RemoteControl.Client.Models;
+using RemoteControl.Client.Services;
+using RemoteControl.Client.ViewModels;
+using RemoteControl.Client.Extension;
 using System.Windows;
 using System.Windows.Input;
 
-namespace RemoteControl.Client.Shell;
+namespace RemoteControl.Client.View;
 
 /// <summary>
 /// Окно клиента: сверху меню, слева плитки подключений, справа вкладки текущих сеансов.
@@ -19,7 +23,7 @@ public partial class ShellWindow : Window
     public ShellWindow()
     {
         InitializeComponent();
-        Services.WindowChrome.UseDarkTitleBar(this);
+        this.Ext();
 
         _viewModel = new ShellViewModel
         {

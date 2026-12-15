@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Threading;
+using RemoteControl.Client.View;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Util;
 
@@ -24,10 +25,10 @@ public partial class App : Application
         Log.Info($"RemoteControl Client {typeof(App).Assembly.GetName().Version} запущен.", category: "CLIENT");
 
         // Быстрый просмотр конкретного сервера аргументами — отдельное окно без списка.
-        if (V2.V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword))
+        if (V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword))
         {
             ShutdownMode = ShutdownMode.OnMainWindowClose;
-            var quick = V2.V2ViewWindow.Create(viewHost, viewPort, viewPassword);
+            var quick = V2ViewWindow.Create(viewHost, viewPort, viewPassword);
             MainWindow = quick;
             quick.Show();
             return;
@@ -35,7 +36,7 @@ public partial class App : Application
 
         // Обычный запуск: оболочка со списком подключений и вкладками текущих.
         ShutdownMode = ShutdownMode.OnMainWindowClose;
-        var shellWindow = new Shell.ShellWindow();
+        var shellWindow = new ShellWindow();
         MainWindow = shellWindow;
         shellWindow.Show();
 

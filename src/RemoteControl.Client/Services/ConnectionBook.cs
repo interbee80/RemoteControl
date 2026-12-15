@@ -1,10 +1,11 @@
+using RemoteControl.Client.Models;
 using System.IO;
 using System.Text;
 using System.Text.Json;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Util;
 
-namespace RemoteControl.Client.Shell;
+namespace RemoteControl.Client.Services;
 
 /// <summary>Список сохранённых подключений: чтение и запись рядом с данными клиента.</summary>
 /// <remarks>

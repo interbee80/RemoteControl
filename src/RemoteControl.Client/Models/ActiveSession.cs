@@ -1,11 +1,12 @@
+using RemoteControl.Core.Mvvm;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using RemoteControl.Client.V2;
+using RemoteControl.Client.Services;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
-namespace RemoteControl.Client.Shell;
+namespace RemoteControl.Client.Models;
 
 /// <summary>
 /// Активное подключение: сеанс v2, картинка экрана и состояние. Одна вкладка в области
@@ -15,7 +16,7 @@ namespace RemoteControl.Client.Shell;
 /// Перерисовка идёт по таймеру и только при смене версии кадра у приёмника: лишних копий
 /// буфера в секунду не делается. Экран — только просмотр: ввода в этой версии нет.
 /// </remarks>
-public sealed class ActiveSession : ViewModelBase, IAsyncDisposable
+public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 {
     private readonly DispatcherTimer _timer;
 

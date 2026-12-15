@@ -1,4 +1,4 @@
-<Window x:Class="RemoteControl.Client.Shell.ShellWindow"
+<Window x:Class="RemoteControl.Client.View.ShellWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="RemoteControl" Height="720" Width="1180"

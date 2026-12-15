@@ -1,4 +1,5 @@
-namespace RemoteControl.Client.Shell;
+using RemoteControl.Core.Mvvm;
+namespace RemoteControl.Client.Models;
 
 /// <summary>
 /// Модель подключения: всё, что нужно и чтобы показать плитку, и чтобы подключиться.
@@ -9,7 +10,7 @@ namespace RemoteControl.Client.Shell;
 /// есть — шифрование добавим отдельным шагом (DPAPI), когда определимся с политикой хранения;
 /// до тех пор файл списка считается чувствительным.
 /// </remarks>
-public sealed class SavedConnection : ViewModelBase
+public sealed class SavedConnection : ObservableObject
 {
     private string _name = string.Empty;
     private string _host = "127.0.0.1";

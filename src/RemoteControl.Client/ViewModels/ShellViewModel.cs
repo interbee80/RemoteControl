@@ -1,7 +1,10 @@
+using RemoteControl.Client.Models;
+using RemoteControl.Client.Services;
+using RemoteControl.Core.Mvvm;
 using System.Collections.ObjectModel;
 using RemoteControl.Core.Diagnostics;
 
-namespace RemoteControl.Client.Shell;
+namespace RemoteControl.Client.ViewModels;
 
 /// <summary>
 /// Оболочка клиента: слева плитки подключений, справа текущие подключения вкладками.
@@ -11,7 +14,7 @@ namespace RemoteControl.Client.Shell;
 /// больше слева ничего нет. Параметры меняются в отдельном окне через
 /// <see cref="RequestConnectionEdit"/>: модель сама окон не создаёт.
 /// </remarks>
-public sealed class ShellViewModel : ViewModelBase
+public sealed class ShellViewModel : ObservableObject
 {
     private readonly ConnectionBook _book = new();
 
