@@ -7,22 +7,12 @@
 
     <DockPanel>
 
-        <!-- ================= Верхнее меню ================= -->
+        <!-- ================= Верхнее меню =================
+             Здесь только добавление подключения: подключение, правка, удаление и обновление
+             сервера живут в контекстном меню плитки — там, где с ними и работают. -->
         <Menu DockPanel.Dock="Top" Style="{StaticResource TopMenu}">
             <MenuItem Header="Подключения">
                 <MenuItem Header="Добавить…" Command="{Binding AddCommand}"/>
-                <MenuItem Header="Редактировать…" Command="{Binding EditCommand}"
-                          CommandParameter="{Binding SelectedConnection}"/>
-                <MenuItem Header="Удалить" Command="{Binding DeleteCommand}"
-                          CommandParameter="{Binding SelectedConnection}"/>
-                <Separator/>
-                <MenuItem Header="Подключиться" Command="{Binding ConnectCommand}"/>
-            </MenuItem>
-            <MenuItem Header="Сеанс">
-                <MenuItem Header="Обновить сервер…" Command="{Binding UpdateServerCommand}"/>
-                <Separator/>
-                <MenuItem Header="Закрыть подключение" Command="{Binding CloseSessionCommand}"
-                          CommandParameter="{Binding ActiveSession}"/>
             </MenuItem>
         </Menu>
 
