@@ -34,8 +34,28 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// Старый протокол (v1) отключён: код остался в проекте, но ни один его вход не запускается —
+    /// ни меню, ни консоль, ни служба, ни агент. Вернуть можно одной строкой.
+    /// </summary>
+    private static readonly bool LegacyProtocolEnabled = false;
+
     private static int Run(string[] args)
     {
+        // Самотест проверяет подсистемы напрямую, службу не поднимает — его не блокируем.
+        var isSelfTest = args.Any(argument =>
+            string.Equals(argument, "--selftest", StringComparison.OrdinalIgnoreCase));
+
+        if (!LegacyProtocolEnabled && !isSelfTest)
+        {
+            var message = "Старый протокол (v1) отключён. Сервер работает только на новом: " +
+                          "--v2-screen [--port 7451] [--password «пароль»]. " +
+                          "Код v1 остаётся в проекте, но не запускается.";
+            Log.Warn(message, category: "SERVER");
+            Console.Error.WriteLine(message);
+            return 2;
+        }
+
         var options = CommandLine.Parse(args);
 
         // Портируемый режим: каталог данных можно вынести из %ProgramData%
