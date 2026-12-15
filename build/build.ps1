@@ -31,6 +31,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
+$OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
 $solution = Join-Path $root 'RemoteControl.slnx'
 $versionFile = Join-Path $root 'version.txt'
 
@@ -208,6 +209,16 @@ try {
     dotnet publish (Join-Path $root 'src\RemoteControl.Server\RemoteControl.Server.csproj') `
         -c $Configuration -o $serverOut --nologo $versionArgument $env:ServerUpdatePackageArgument
     if ($LASTEXITCODE -ne 0) { throw 'Публикация сервера не удалась.' }
+
+    # Запущенный клиент держит свою dll: публикация не сможет её заменить, и out\Client
+    # останется со старым пакетом обновления. Лучше сказать это до работы, чем после.
+    $busyClient = @(Get-Process -Name 'RemoteControl.Client' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($clientOut, [StringComparison]::OrdinalIgnoreCase) })
+    if ($busyClient.Count -gt 0) {
+        $pids = ($busyClient | ForEach-Object { $_.Id }) -join ', '
+        throw "Клиент запущен из $clientOut (PID $pids) — закройте его и повторите сборку: 
+иначе папка останется со старым пакетом обновления."
+    }
 
     Write-Host "Публикация клиента в $clientOut" -ForegroundColor Cyan
     dotnet publish (Join-Path $root 'src\RemoteControl.Client\RemoteControl.Client.csproj') `
