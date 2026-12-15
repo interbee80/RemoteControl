@@ -18,6 +18,10 @@ public sealed class ConnectionBook
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+
+        // В файл попадают только данные подключения: вычисляемые подписи плитки (Caption,
+        // Address, HasPassword) сериализовать незачем.
+        IgnoreReadOnlyProperties = true,
     };
 
     private readonly string _path;

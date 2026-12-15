@@ -37,17 +37,6 @@
             <Border Grid.Column="0" Style="{StaticResource SidebarBorder}">
                 <DockPanel Style="{StaticResource SidebarInner}">
 
-                    <TextBlock DockPanel.Dock="Top" Text="Подключения" Style="{StaticResource SectionHeader}"/>
-
-                    <StackPanel DockPanel.Dock="Bottom" Style="{StaticResource SidebarSection}">
-                        <TextBlock Text="Вход" Style="{StaticResource SectionHeader}"/>
-                        <TextBlock Text="Пароль сервера" Style="{StaticResource FieldLabel}"/>
-                        <PasswordBox x:Name="PasswordInput" Style="{StaticResource PasswordField}"
-                                     PasswordChanged="OnPasswordChanged"/>
-                        <Button Content="Подключиться" Command="{Binding ConnectCommand}"
-                                Style="{StaticResource SidebarButton}"/>
-                    </StackPanel>
-
                     <ListBox ItemsSource="{Binding Connections}"
                              SelectedItem="{Binding SelectedConnection}"
                              Style="{StaticResource ConnectionTiles}"
@@ -65,15 +54,8 @@
                                         </ContextMenu>
                                     </StackPanel.ContextMenu>
                                     <Path Style="{StaticResource ConnectionIcon}"/>
-                                    <TextBlock Text="{Binding Name}" Style="{StaticResource ConnectionCaption}"/>
-                                    <TextBlock Style="{StaticResource ConnectionAddress}">
-                                        <TextBlock.Text>
-                                            <MultiBinding StringFormat="{}{0}:{1}">
-                                                <Binding Path="Host"/>
-                                                <Binding Path="Port"/>
-                                            </MultiBinding>
-                                        </TextBlock.Text>
-                                    </TextBlock>
+                                    <TextBlock Text="{Binding Caption}" Style="{StaticResource ConnectionCaption}"/>
+                                    <TextBlock Text="{Binding Address}" Style="{StaticResource ConnectionAddress}"/>
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>

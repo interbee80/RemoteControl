@@ -16,6 +16,9 @@
         <TextBlock Text="Порт" Style="{StaticResource FieldLabel}"/>
         <TextBox x:Name="PortInput" Style="{StaticResource FieldBox}"/>
 
+        <TextBlock Text="Пароль сервера" Style="{StaticResource FieldLabel}"/>
+        <PasswordBox x:Name="PasswordInput" Style="{StaticResource PasswordField}"/>
+
         <TextBlock x:Name="HintText" Style="{StaticResource StatusText}"/>
 
         <StackPanel Style="{StaticResource DialogButtons}">

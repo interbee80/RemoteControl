@@ -1,20 +1,83 @@
 namespace RemoteControl.Client.Shell;
 
-/// <summary>Сохранённое подключение: имя для списка, адрес и порт.</summary>
+/// <summary>
+/// Модель подключения: всё, что нужно и чтобы показать плитку, и чтобы подключиться.
+/// </summary>
 /// <remarks>
-/// Пароль здесь не хранится намеренно: он вводится при подключении. Так список подключений
-/// можно показывать и передавать, не рискуя секретом.
+/// Пароль хранится прямо здесь, потому что других мест для данных подключения нет: слева
+/// только плитки, а параметры меняются в отдельном окне. Пока пароль сохраняется в списке как
+/// есть — шифрование добавим отдельным шагом (DPAPI), когда определимся с политикой хранения;
+/// до тех пор файл списка считается чувствительным.
 /// </remarks>
-public sealed class SavedConnection
+public sealed class SavedConnection : ViewModelBase
 {
-    public string Name { get; set; } = string.Empty;
+    private string _name = string.Empty;
+    private string _host = "127.0.0.1";
+    private int _port = 7451;
+    private string _password = string.Empty;
 
-    public string Host { get; set; } = "127.0.0.1";
+    /// <summary>Имя для плитки; пусто — показываем адрес.</summary>
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            if (SetProperty(ref _name, value))
+            {
+                OnPropertyChanged(nameof(Caption));
+            }
+        }
+    }
 
-    public int Port { get; set; } = 7451;
+    /// <summary>Адрес сервера.</summary>
+    public string Host
+    {
+        get => _host;
+        set
+        {
+            if (SetProperty(ref _host, value))
+            {
+                OnPropertyChanged(nameof(Caption));
+                OnPropertyChanged(nameof(Address));
+            }
+        }
+    }
 
-    /// <summary>Строка для списка: «Рабочий ПК — 192.168.1.10:7451».</summary>
-    public string Caption => string.IsNullOrWhiteSpace(Name) ? $"{Host}:{Port}" : $"{Name} — {Host}:{Port}";
+    /// <summary>Порт сервера.</summary>
+    public int Port
+    {
+        get => _port;
+        set
+        {
+            if (SetProperty(ref _port, value))
+            {
+                OnPropertyChanged(nameof(Caption));
+                OnPropertyChanged(nameof(Address));
+            }
+        }
+    }
+
+    /// <summary>Пароль сервера (пока без шифрования).</summary>
+    public string Password
+    {
+        get => _password;
+        set
+        {
+            if (SetProperty(ref _password, value))
+            {
+                OnPropertyChanged(nameof(HasPassword));
+            }
+        }
+    }
+
+    /// <summary>Пароль задан — подключение возможно без правки параметров.</summary>
+    public bool HasPassword => _password.Length > 0;
+
+    /// <summary>Подпись плитки: имя, а если его нет — адрес.</summary>
+    public string Caption => string.IsNullOrWhiteSpace(_name) ? $"{_host}:{_port}" : _name;
+
+    /// <summary>Адрес и порт для второй строки плитки.</summary>
+    public string Address => $"{_host}:{_port}";
 
     public override string ToString() => Caption;
 }

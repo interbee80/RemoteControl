@@ -29,12 +29,8 @@ public partial class ShellWindow : Window
 
         DataContext = _viewModel;
 
-        Loaded += (_, _) => PasswordInput.Focus();
         Closed += async (_, _) => await _viewModel.ShutdownAsync();
     }
-
-    private void OnPasswordChanged(object sender, RoutedEventArgs e)
-        => _viewModel.Password = PasswordInput.Password;
 
     private void OnConnectionDoubleClick(object sender, MouseButtonEventArgs e)
         => _ = _viewModel.ConnectAsync();

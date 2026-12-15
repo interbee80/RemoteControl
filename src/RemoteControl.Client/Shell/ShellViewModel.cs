@@ -4,12 +4,12 @@ using RemoteControl.Core.Diagnostics;
 namespace RemoteControl.Client.Shell;
 
 /// <summary>
-/// Оболочка клиента: слева список подключений, справа — текущие подключения вкладками.
+/// Оболочка клиента: слева плитки подключений, справа текущие подключения вкладками.
 /// </summary>
 /// <remarks>
-/// Список подключений хранится без паролей: пароль вводится при подключении и живёт только
-/// в памяти. Одно и то же подключение повторно не открывается — вместо второй вкладки
-/// выбирается уже открытая.
+/// Все данные подключения живут в <see cref="SavedConnection"/> — плитка показывает их же, и
+/// больше слева ничего нет. Параметры меняются в отдельном окне через
+/// <see cref="RequestConnectionEdit"/>: модель сама окон не создаёт.
 /// </remarks>
 public sealed class ShellViewModel : ViewModelBase
 {
@@ -17,7 +17,6 @@ public sealed class ShellViewModel : ViewModelBase
 
     private SavedConnection? _selectedConnection;
     private ActiveSession? _activeSession;
-
     private string _status = "Готово";
     private bool _isConnecting;
 
@@ -40,13 +39,13 @@ public sealed class ShellViewModel : ViewModelBase
         SelectedConnection = Connections.FirstOrDefault();
     }
 
-    /// <summary>Сохранённые подключения.</summary>
+    /// <summary>Сохранённые подключения — они же плитки.</summary>
     public ObservableCollection<SavedConnection> Connections { get; } = [];
 
     /// <summary>Открытые подключения (вкладки).</summary>
     public ObservableCollection<ActiveSession> Sessions { get; } = [];
 
-    /// <summary>Выбранное в списке подключение.</summary>
+    /// <summary>Выбранная плитка.</summary>
     public SavedConnection? SelectedConnection
     {
         get => _selectedConnection;
@@ -72,7 +71,6 @@ public sealed class ShellViewModel : ViewModelBase
         }
     }
 
-
     /// <summary>Строка состояния приложения.</summary>
     public string Status
     {
@@ -86,27 +84,24 @@ public sealed class ShellViewModel : ViewModelBase
     /// <summary>Команда «Добавить подключение».</summary>
     public RelayCommand AddCommand { get; } = null!;
 
-    /// <summary>Команда «Редактировать подключение» (параметр — элемент списка).</summary>
+    /// <summary>Команда «Параметры подключения» (параметр — плитка).</summary>
     public RelayCommand EditCommand { get; } = null!;
 
-    /// <summary>Команда «Удалить подключение» (параметр — элемент списка).</summary>
+    /// <summary>Команда «Удалить подключение» (параметр — плитка).</summary>
     public RelayCommand DeleteCommand { get; } = null!;
-
-    /// <summary>
-    /// Запрос на ввод параметров подключения: ставит окно, модель только просит.
-    /// Возвращает введённые значения или <c>null</c>, если пользователь отказался.
-    /// </summary>
-    public Func<SavedConnection?, (string Name, string Host, int Port)?>? RequestConnectionEdit { get; set; }
 
     /// <summary>Команда «Закрыть подключение».</summary>
     public RelayCommand CloseSessionCommand { get; } = null!;
 
+    /// <summary>
+    /// Запрос параметров подключения: окно ставит этот делегат, модель только просит.
+    /// Возвращает новую модель или <c>null</c>, если пользователь отказался.
+    /// </summary>
+    public Func<SavedConnection?, SavedConnection?>? RequestConnectionEdit { get; set; }
+
     private bool CanConnect => SelectedConnection is not null && !_isConnecting;
 
-    /// <summary>Пароль для подключения: вводится при нажатии «Подключиться», не хранится.</summary>
-    public string Password { get; set; } = string.Empty;
-
-    /// <summary>Подключается к выбранному серверу и открывает вкладку.</summary>
+    /// <summary>Подключается к выбранной плитке и открывает вкладку.</summary>
     public async Task ConnectAsync()
     {
         var target = SelectedConnection;
@@ -115,10 +110,17 @@ public sealed class ShellViewModel : ViewModelBase
             return;
         }
 
-        if (Password.Length == 0)
+        // Пароля нет — просим параметры, и если их сохранили, подключаемся уже с ними.
+        if (!target.HasPassword)
         {
-            Status = "Введите пароль сервера.";
-            return;
+            var edited = EditConnection(target);
+            if (edited is null)
+            {
+                Status = "Пароль не задан: откройте параметры подключения.";
+                return;
+            }
+
+            target = edited;
         }
 
         // Одно подключение — одна вкладка: повторное нажатие переключает на открытую.
@@ -128,24 +130,22 @@ public sealed class ShellViewModel : ViewModelBase
         if (existing is not null)
         {
             ActiveSession = existing;
-            Status = $"Подключение {existing.Title} уже открыто.";
+            Status = $"Подключение «{existing.Title}» уже открыто.";
             return;
         }
 
         _isConnecting = true;
         UpdateCommands();
-        Status = $"Подключение к {target.Host}:{target.Port}…";
+        Status = $"Подключение к {target.Address}…";
 
-        var session = new ActiveSession(target.Host, target.Port, target.Name.Length > 0 ? target.Name : target.Caption);
+        var session = new ActiveSession(target.Host, target.Port, target.Caption);
         Sessions.Add(session);
         ActiveSession = session;
 
         try
         {
-            await session.ConnectAsync(Password);
-            Status = session.IsConnected
-                ? $"Подключено: {session.Title}"
-                : session.Status;
+            await session.ConnectAsync(target.Password);
+            Status = session.IsConnected ? $"Подключено: {session.Title}" : session.Status;
         }
         finally
         {
@@ -160,7 +160,7 @@ public sealed class ShellViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Добавляет подключение через запрос параметров.</summary>
+    /// <summary>Добавляет подключение через окно параметров.</summary>
     public void AddConnection()
     {
         var values = RequestConnectionEdit?.Invoke(null);
@@ -169,54 +169,46 @@ public sealed class ShellViewModel : ViewModelBase
             return;
         }
 
-        var (name, host, port) = values.Value;
         var existing = Connections.FirstOrDefault(connection =>
-            string.Equals(connection.Host, host, StringComparison.OrdinalIgnoreCase) && connection.Port == port);
+            string.Equals(connection.Host, values.Host, StringComparison.OrdinalIgnoreCase) &&
+            connection.Port == values.Port);
         if (existing is not null)
         {
-            Status = $"Подключение {existing.Caption} уже есть в списке.";
+            Status = $"Подключение «{existing.Caption}» уже есть в списке.";
             SelectedConnection = existing;
             return;
         }
 
-        var connection = new SavedConnection { Name = name, Host = host, Port = port };
-        Connections.Add(connection);
-        SelectedConnection = connection;
+        Connections.Add(values);
+        SelectedConnection = values;
         SaveBook();
-        Status = $"Добавлено: {connection.Caption}";
+        Status = $"Добавлено: {values.Caption}";
     }
 
-    /// <summary>Открывает редактирование подключения (или выбранного).</summary>
-    public void EditConnection(SavedConnection? target)
+    /// <summary>Меняет параметры подключения; возвращает обновлённую модель.</summary>
+    public SavedConnection? EditConnection(SavedConnection? target)
     {
         target ??= SelectedConnection;
         if (target is null)
         {
-            return;
+            return null;
         }
 
         var values = RequestConnectionEdit?.Invoke(target);
         if (values is null)
         {
-            return;
+            return null;
         }
 
-        var (name, host, port) = values.Value;
-        target.Name = name;
-        target.Host = host;
-        target.Port = port;
+        target.Name = values.Name;
+        target.Host = values.Host;
+        target.Port = values.Port;
+        target.Password = values.Password;
 
-        // Список хранит обычные объекты без уведомлений — перечитываем элемент, чтобы
-        // плитка показала новые значения.
-        var index = Connections.IndexOf(target);
-        if (index >= 0)
-        {
-            Connections[index] = target;
-            SelectedConnection = target;
-        }
-
+        SelectedConnection = target;
         SaveBook();
-        Status = $"Изменено: {target.Caption}";
+        Status = $"Параметры сохранены: {target.Caption}";
+        return target;
     }
 
     /// <summary>Удаляет подключение из списка.</summary>
