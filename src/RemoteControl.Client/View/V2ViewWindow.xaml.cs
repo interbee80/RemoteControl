@@ -187,6 +187,7 @@ public partial class V2ViewWindow : Window
         _session?.SendMouseButtonAsync(x, y, button, MouseButtonAction.Down);
         ScreenImage.CaptureMouse();
         ScreenImage.Focus();
+        _keyboard.Enable();
         e.Handled = true;
     }
 

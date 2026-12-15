@@ -35,6 +35,9 @@ public sealed class KeyboardCapture : IDisposable
     /// <summary>Захват включён или выключен.</summary>
     public event Action<bool>? StateChanged;
 
+    /// <summary>Захват не удалось включить: причина для строки состояния.</summary>
+    public event Action<string>? Failed;
+
     /// <summary>Запрошен выход из захвата (Ctrl+Alt+Shift+Q).</summary>
     public event Action? ExitRequested;
 
@@ -62,7 +65,9 @@ public sealed class KeyboardCapture : IDisposable
         if (!_hook.Install(keyboard: true, mouse: false))
         {
             _hook.KeyboardEvent -= OnKeyboardEvent;
-            Log.Warn("Захват клавиатуры не включён: хук не установлен.", nameof(KeyboardCapture));
+            var reason = "хук клавиатуры не установлен (нужны права или другой рабочий стол)";
+            Log.Warn($"Захват клавиатуры не включён: {reason}", nameof(KeyboardCapture));
+            Failed?.Invoke(reason);
             return;
         }
 

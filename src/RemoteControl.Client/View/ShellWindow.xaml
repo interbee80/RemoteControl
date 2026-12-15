@@ -93,6 +93,8 @@
                             </Border>
                             <Border Style="{StaticResource ScreenHost}">
                                 <Image Source="{Binding Image}" Style="{StaticResource ScreenImage}"
+                                       Focusable="True"
+                                       GotKeyboardFocus="OnScreenGotFocus" LostKeyboardFocus="OnScreenLostFocus"
                                        MouseMove="OnScreenMouseMove" MouseDown="OnScreenMouseDown" MouseUp="OnScreenMouseUp"
                                        MouseWheel="OnScreenMouseWheel"/>
                             </Border>

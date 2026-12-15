@@ -45,6 +45,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         _keyboard.KeySent += command => Send(protocol => protocol.SendKeyAsync(command));
         _keyboard.StateChanged += enabled => KeyboardCaptured = enabled;
         _keyboard.ExitRequested += ReleaseKeyboard;
+        _keyboard.Failed += reason => Status = $"Перехват ввода не включён: {reason}";
 
         _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(40) };
         _timer.Tick += (_, _) => Render();

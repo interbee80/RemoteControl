@@ -84,8 +84,10 @@ public partial class ShellWindow : Window
         session.SendMouseButton(x, y, button, MouseButtonAction.Down);
         image.CaptureMouse();
 
-        // Фокус — на поверхности экрана: без него клавиши остались бы локальными.
+        // Фокус — на поверхности экрана, и сразу включаем перехват: если фокус по какой-то
+        // причине не встанет, клавиши всё равно должны уйти на сервер.
         image.Focus();
+        session.CaptureKeyboard();
         e.Handled = true;
     }
 
