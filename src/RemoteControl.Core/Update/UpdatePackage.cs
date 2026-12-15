@@ -51,6 +51,9 @@ public static class UpdatePackage
 
     private static readonly string[] ExcludedDirectories = ["logs", "updates", "backup", "certs", "keys"];
 
+    /// <summary>Расширения, которых в пакете быть не должно: отладка и исходники.</summary>
+    private static readonly string[] ExcludedExtensions = [".pdb", ".xml", ".cs", ".tmp", ".cache"];
+
     private static readonly JsonSerializerOptions JsonOptions = new(RcJson.Options)
     {
         WriteIndented = true,
@@ -325,6 +328,12 @@ public static class UpdatePackage
 
         var name = segments[^1];
         if (ExcludedNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var extension = Path.GetExtension(name);
+        if (ExcludedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
         {
             return false;
         }

@@ -132,9 +132,32 @@ try {
         Write-Host '  Закройте их, иначе сборка не сможет перезаписать файлы в bin.' -ForegroundColor Yellow
     }
 
+    # Пакет обновления сервера: клиент несёт его с собой. Собирается всегда, из Release,
+    # независимо от конфигурации клиента. Неудача не валит сборку — клиент просто уйдёт без
+    # пакета обновления (и честно скажет об этом в интерфейсе).
+    $updateStaging = Join-Path $OutputDirectory 'update-server'
+    $updatePackage = Join-Path $OutputDirectory 'update.zip'
+    Write-Host "Пакет обновления сервера → $updatePackage" -ForegroundColor Cyan
+    try {
+        dotnet publish (Join-Path $root 'src\RemoteControl.Server\RemoteControl.Server.csproj') `
+            -c Release -o $updateStaging -p:DebugType=None -p:DebugSymbols=false --nologo $versionArgument $env:ServerUpdatePackageArgument
+        if ($LASTEXITCODE -ne 0) { throw 'публикация сервера не удалась' }
+
+        $maker = Join-Path $updateStaging 'RemoteControl.Server.exe'
+        & $maker --make-update-package --from $updateStaging --version $currentVersion --out $updatePackage
+        if ($LASTEXITCODE -ne 0) { throw 'упаковка не удалась' }
+
+        $size = [Math]::Round((Get-Item $updatePackage).Length / 1KB)
+        Write-Host "  Пакет: $size КБ, версия $currentVersion" -ForegroundColor Gray
+        $env:ServerUpdatePackageArgument = "-p:ServerUpdatePackage=$updatePackage"
+    }
+    catch {
+        Write-Host "  Предупреждение: пакет обновления не собран ($_). Клиент соберётся без него." -ForegroundColor Yellow
+        $env:ServerUpdatePackageArgument = ''
+    }
     if (Test-SolutionBuildSupported) {
         Write-Host ("  → " + (Split-Path $solution -Leaf)) -ForegroundColor Gray
-        dotnet build $solution -c $Configuration --nologo $versionArgument
+        dotnet build $solution -c $Configuration --nologo $versionArgument $env:ServerUpdatePackageArgument
         if ($LASTEXITCODE -ne 0) {
             throw "Сборка решения $(Split-Path $solution -Leaf) завершилась с ошибкой (код $LASTEXITCODE)."
         }
@@ -144,7 +167,7 @@ try {
         Write-Host '  Собираю проекты по отдельности — результат идентичен.' -ForegroundColor Yellow
         foreach ($project in $projects) {
             Write-Host ("  → " + (Split-Path $project -Leaf)) -ForegroundColor Gray
-            dotnet build $project -c $Configuration --nologo $versionArgument
+            dotnet build $project -c $Configuration --nologo $versionArgument $env:ServerUpdatePackageArgument
             if ($LASTEXITCODE -ne 0) {
                 throw "Сборка проекта $(Split-Path $project -Leaf) завершилась с ошибкой (код $LASTEXITCODE)."
             }
@@ -157,12 +180,12 @@ try {
 
         Write-Host "Публикация сервера в $serverOut" -ForegroundColor Cyan
         dotnet publish (Join-Path $root 'src\RemoteControl.Server\RemoteControl.Server.csproj') `
-            -c $Configuration -o $serverOut --nologo $versionArgument
+            -c $Configuration -o $serverOut --nologo $versionArgument $env:ServerUpdatePackageArgument
         if ($LASTEXITCODE -ne 0) { throw 'Публикация сервера не удалась.' }
 
         Write-Host "Публикация клиента в $clientOut" -ForegroundColor Cyan
         dotnet publish (Join-Path $root 'src\RemoteControl.Client\RemoteControl.Client.csproj') `
-            -c $Configuration -o $clientOut --nologo $versionArgument
+            -c $Configuration -o $clientOut --nologo $versionArgument $env:ServerUpdatePackageArgument
         if ($LASTEXITCODE -ne 0) { throw 'Публикация клиента не удалась.' }
 
         Copy-Item (Join-Path $PSScriptRoot 'install-server.ps1') $serverOut -Force

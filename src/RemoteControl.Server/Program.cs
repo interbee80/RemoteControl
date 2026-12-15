@@ -18,6 +18,14 @@ internal static class Program
     {
         try
         {
+            // Пакет обновления собирается тем же кодом, что применяет его на сервере:
+            // так формат не разъедется между сборкой и установкой.
+            if (args.Any(argument =>
+                    string.Equals(argument, "--make-update-package", StringComparison.OrdinalIgnoreCase)))
+            {
+                return MakeUpdatePackage(args);
+            }
+
             // Режим просмотра на новом протоколе — только по явному флагу. Без аргументов
             // сервер, как и раньше, показывает меню установки и настройки.
             if (V2.V2ScreenServer.IsRequested(args))
@@ -39,6 +47,44 @@ internal static class Program
     /// ни меню, ни консоль, ни служба, ни агент. Вернуть можно одной строкой.
     /// </summary>
     private static readonly bool LegacyProtocolEnabled = false;
+
+    /// <summary>
+    /// Собирает пакет обновления: <c>--make-update-package --from «каталог» --version «x.y.z» --out «файл.zip»</c>.
+    /// </summary>
+    private static int MakeUpdatePackage(string[] args)
+    {
+        var source = ReadArgument(args, "--from");
+        var version = ReadArgument(args, "--version");
+        var output = ReadArgument(args, "--out");
+
+        if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(version) ||
+            string.IsNullOrWhiteSpace(output))
+        {
+            Console.Error.WriteLine("Нужны --from «каталог публикации», --version «x.y.z.N» и --out «файл.zip».");
+            return 2;
+        }
+
+        try
+        {
+            var manifest = Core.Update.UpdatePackage.Create(source, version, output);
+            var info = new FileInfo(output);
+            Console.WriteLine($"Пакет {manifest.Version}: {manifest.Files.Count} файлов, " +
+                              $"{info.Length / 1024} КБ → {output}");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Пакет не собран: {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>Значение именованного аргумента вида <c>--name значение</c>.</summary>
+    private static string? ReadArgument(string[] args, string name)
+    {
+        var index = Array.FindIndex(args, argument => string.Equals(argument, name, StringComparison.OrdinalIgnoreCase));
+        return index >= 0 && args.Length > index + 1 ? args[index + 1] : null;
+    }
 
     private static int Run(string[] args)
     {

@@ -13,4 +13,14 @@
     <ProjectReference Include="..\RemoteControl.Core\RemoteControl.Core.csproj" />
   </ItemGroup>
 
+  <!--
+    Пакет обновления сервера встраивается в клиент: клиент несёт с собой свежий сервер и
+    отправляет его на подключённую машину. Пакет всегда из Release-сборки сервера, даже когда
+    клиент собирается в Debug. Файл готовит build.ps1 (шаг «пакет обновления») и передаёт путь
+    свойством ServerUpdatePackage — элемент статический, иначе WPF-компиляция его не увидит.
+  -->
+  <ItemGroup Condition="'$(ServerUpdatePackage)' != '' and Exists('$(ServerUpdatePackage)')">
+    <EmbeddedResource Include="$(ServerUpdatePackage)" LogicalName="RemoteControl.Server.Update.zip" />
+  </ItemGroup>
+
 </Project>
