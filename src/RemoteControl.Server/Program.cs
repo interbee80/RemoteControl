@@ -21,12 +21,18 @@ internal static class Program
             // Служба нового протокола: отдельные входы установки, удаления и работы под SCM.
             if (V2.V2ServiceMode.IsInstallRequested(args))
             {
-                return V2.V2ServiceMode.Install(args);
+                return V2.V2Installer.Install(args);
             }
 
             if (V2.V2ServiceMode.IsUninstallRequested(args))
             {
-                return V2.V2ServiceMode.Uninstall();
+                return V2.V2Installer.Uninstall(args);
+            }
+
+            if (args.Any(argument =>
+                    string.Equals(argument, "--status", StringComparison.OrdinalIgnoreCase)))
+            {
+                return V2.V2Installer.Status();
             }
 
             if (V2.V2ServiceMode.IsServiceRequested(args))
@@ -112,8 +118,9 @@ internal static class Program
         {
             var message = "RemoteControl Server" + Environment.NewLine +
                           "  Проверка в консоли:  --screen [--port 7451] [--password «пароль»]" + Environment.NewLine +
-                          "  Установить службу:   --install  (права администратора)" + Environment.NewLine +
-                          "  Удалить службу:      --uninstall";
+                          "  Установить:          --install [--password «пароль»] [--port 7451]  (права администратора)" + Environment.NewLine +
+                          "  Удалить:             --uninstall [--purge]" + Environment.NewLine +
+                          "  Состояние:           --status";
             Log.Warn(message, category: "SERVER");
             Console.Error.WriteLine(message);
             return 2;

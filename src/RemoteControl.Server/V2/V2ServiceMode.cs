@@ -25,54 +25,14 @@ public static class V2ServiceMode
     /// <summary>Аргумент, с которым служба запускает сама себя под диспетчером.</summary>
     public const string ServiceArgument = "--service";
 
-    /// <summary>Установить службу и запустить её?</summary>
+    /// <summary>Установить сервер и службу?</summary>
     public static bool IsInstallRequested(string[] args) => Has(args, "--install");
 
-    /// <summary>Удалить службу?</summary>
+    /// <summary>Удалить службу и файлы?</summary>
     public static bool IsUninstallRequested(string[] args) => Has(args, "--uninstall");
 
     /// <summary>Запущены как служба?</summary>
     public static bool IsServiceRequested(string[] args) => Has(args, ServiceArgument);
-
-    /// <summary>Устанавливает службу и печатает пароль — единственный раз, когда он виден.</summary>
-    public static int Install(string[] args)
-    {
-        var (config, password) = V2ServiceConfig.LoadOrCreate();
-
-        var binary = Environment.ProcessPath ?? typeof(V2ServiceMode).Assembly.Location;
-        var result = ServiceInstaller.Install(binary, ServiceName, ServiceArgument);
-        Console.WriteLine(result.Message);
-
-        if (!result.Success)
-        {
-            return 1;
-        }
-
-        var start = ServiceInstaller.Start(ServiceName);
-        Console.WriteLine(start.Message);
-
-        Console.WriteLine($"Порт: {config.Port} (файл {V2ServiceConfig.FilePath})");
-        if (password is not null)
-        {
-            Console.WriteLine($"Пароль сервера: {password}");
-            Console.WriteLine("Сохраните его: в файле настроек остался только хеш.");
-        }
-        else
-        {
-            Console.WriteLine("Пароль прежний: он уже был задан в настройках.");
-        }
-
-        return result.Success ? 0 : 1;
-    }
-
-    /// <summary>Останавливает и удаляет службу.</summary>
-    public static int Uninstall()
-    {
-        ServiceInstaller.StopService(ServiceName);
-        var result = ServiceInstaller.Uninstall(ServiceName);
-        Console.WriteLine(result.Message);
-        return result.Success ? 0 : 1;
-    }
 
     /// <summary>Работа службы: поднимает сервер и держит его до остановки.</summary>
     public static int Run()
