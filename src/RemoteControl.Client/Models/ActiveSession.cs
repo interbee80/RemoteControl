@@ -6,7 +6,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RemoteControl.Client.Services;
 using RemoteControl.Core.Diagnostics;
-using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 
 namespace RemoteControl.Client.Models;
 

@@ -10,7 +10,6 @@ using RemoteControl.Core.Util;
 namespace RemoteControl.Core.Input;
 
 /// <summary>Вид события ввода. Все события — фиксированные записи по 16 байт.</summary>
-[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public enum InputKind : byte
 {
     None = 0,
@@ -23,7 +22,6 @@ public enum InputKind : byte
 }
 
 [Flags]
-[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public enum InputFlags : byte
 {
     None = 0,
@@ -109,7 +107,6 @@ public readonly struct InputRecord
 }
 
 /// <summary>Кодирование и разбор пакета событий ввода (без выделения памяти на запись).</summary>
-[Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
 public static class InputPacket
 {
     public static void Encode(PooledBufferWriter writer, ReadOnlySpan<InputRecord> records)

@@ -84,12 +84,16 @@ public sealed class LowLevelInputHook : IDisposable
                 var isDown = (info.flags & User32.LLKHF_UP) == 0;
                 var message = (int)wParam;
                 // WM_KEYDOWN=0x100, WM_KEYUP=0x101, WM_SYSKEYDOWN=0x104, WM_SYSKEYUP=0x105
-                var isSystem = message is 0x104 or 0x105;
 
                 if (!injected)
                 {
+                    // Четвёртый аргумент — признак РАСШИРЕННОЙ клавиши, а не системной:
+                    // именно так он описан в контракте события и так его ждут обработчики.
+                    // Раньше сюда попадал isSystem, из-за чего левый Alt уходил как правый
+                    // (расширенный), а вместе с ним ломалось и Alt+Tab.
+                    var extended = (info.flags & User32.LLKHF_EXTENDED) != 0;
                     KeyboardEvent?.Invoke((int)info.vkCode, (int)info.scanCode,
-                        isDown || message is not (0x101 or 0x105), isSystem);
+                        isDown || message is not (0x101 or 0x105), extended);
                     if (WouldSuppress((int)info.vkCode))
                     {
                         return 1;

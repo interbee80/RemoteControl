@@ -160,6 +160,8 @@ public sealed class KeyboardCapture : IDisposable
         }
 
         var key = (ushort)virtualKey;
+        // Расширенность: что сказал хук, плюс наша таблица (для клавиш, которые зависят от неё
+        // жёстко: правые модификаторы, стрелки, навигация, Win, NumpadEnter).
         var info = ((ushort)scanCode, extended || IsExtended(virtualKey), IsSystem(virtualKey));
 
         if (down)
