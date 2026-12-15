@@ -112,6 +112,9 @@ public enum CommandType : ushort
     /// <summary>Прокрутка колеса мыши: координаты и величина.</summary>
     MouseWheel = 0x0201,
 
+    /// <summary>Перемещение указателя без нажатия: координаты.</summary>
+    MouseMove = 0x0202,
+
     // --- 0x002x: настройка передачи данных ---
     /// <summary>Настройка передачи данных: [u8 число полей][поля TLV] (клиент → сервер).</summary>
     ConfigSet = 0x0020,
