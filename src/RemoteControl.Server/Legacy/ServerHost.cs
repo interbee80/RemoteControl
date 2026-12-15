@@ -8,13 +8,12 @@ using RemoteControl.Core.Discovery;
 using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Transport;
 using RemoteControl.Core.Win32;
-using RemoteControl.Server.Agent;
-using RemoteControl.Server.AgentIpc;
+using RemoteControl.Server.Legacy;
 using RemoteControl.Server.Config;
 using RemoteControl.Server.Service;
 #pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
-namespace RemoteControl.Server;
+namespace RemoteControl.Server.Legacy;
 
 /// <summary>
 /// Ядро сервера: TLS-приём подключений, аутентификация, сеансы администраторов,

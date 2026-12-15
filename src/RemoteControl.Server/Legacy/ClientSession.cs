@@ -5,7 +5,7 @@ using RemoteControl.Core.Security;
 using RemoteControl.Core.Transport;
 #pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
-namespace RemoteControl.Server;
+namespace RemoteControl.Server.Legacy;
 
 /// <summary>Подключённый администратор: права, качество картинки, звук и статистика.</summary>
 public sealed class ClientSession : IAsyncDisposable

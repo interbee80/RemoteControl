@@ -1,3 +1,4 @@
+using RemoteControl.Server.Legacy;
 using System.Diagnostics;
 using System.Text;
 using RemoteControl.Core.Diagnostics;

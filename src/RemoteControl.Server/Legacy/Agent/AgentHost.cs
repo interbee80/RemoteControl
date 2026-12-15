@@ -10,10 +10,10 @@ using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Util;
 using RemoteControl.Core.Video;
 using RemoteControl.Core.Win32;
-using RemoteControl.Server.AgentIpc;
+using RemoteControl.Server.Legacy;
 #pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
-namespace RemoteControl.Server.Agent;
+namespace RemoteControl.Server.Legacy;
 
 /// <summary>
 /// Агент — процесс, работающий в интерактивном сеансе пользователя от имени SYSTEM.

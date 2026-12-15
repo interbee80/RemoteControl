@@ -2,7 +2,7 @@ using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Util;
 using RemoteControl.Core.Win32;
-using RemoteControl.Server.Agent;
+using RemoteControl.Server.Legacy;
 using RemoteControl.Server.Install;
 using RemoteControl.Server.Service;
 #pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает

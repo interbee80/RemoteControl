@@ -1,7 +1,7 @@
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Util;
 using RemoteControl.Core.Win32;
-using RemoteControl.Server.AgentIpc;
+using RemoteControl.Server.Legacy;
 
 namespace RemoteControl.Server.Service;
 

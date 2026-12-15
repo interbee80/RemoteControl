@@ -1,3 +1,4 @@
+using RemoteControl.Server.Legacy;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Security;

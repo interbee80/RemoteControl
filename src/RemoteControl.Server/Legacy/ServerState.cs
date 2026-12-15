@@ -8,7 +8,7 @@ using RemoteControl.Core.Util;
 using RemoteControl.Server.Config;
 #pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
-namespace RemoteControl.Server;
+namespace RemoteControl.Server.Legacy;
 
 /// <summary>
 /// Долговременное состояние сервера: настройки, политика доступа и самоподписанный
