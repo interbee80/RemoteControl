@@ -2,7 +2,6 @@ using RemoteControl.Core.Video;
 using RemoteControl.Core.Protocol.V2.Commands;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Input;
-using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
@@ -10,11 +9,6 @@ using RemoteControl.Core.Protocol.V2.Extensions;
 using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Protocol.V2.Sessions;
 using RemoteControl.Core.Video.V2;
-
-// Записи ввода (InputRecord/InputInjector) исторически лежат в старом пространстве имён.
-// Это не работа со старым протоколом, а готовая обвязка SendInput: вынесем её в Core*Input
-// отдельным коммитом, тогда прагма уйдёт.
-#pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
 namespace RemoteControl.Server.V2;
 

@@ -7,7 +7,7 @@ using RemoteControl.Core.Util;
 // Заморожен: раскладки кадров и пакетов менять нельзя, пока обмен идёт через него.
 // Новый протокол — src\RemoteControl.Core\Protocol\V2, описание — docs\PROTOCOL.md.
 // ==========================================================================================
-namespace RemoteControl.Core.Protocol.V1;
+namespace RemoteControl.Core.Input;
 
 /// <summary>Вид события ввода. Все события — фиксированные записи по 16 байт.</summary>
 [Obsolete("Протокол RemoteControl v1 (legacy): оставлен для совместимости с уже установленными серверами и агентами. Новый код работает через RemoteControl.Core.Protocol.V2.")]
