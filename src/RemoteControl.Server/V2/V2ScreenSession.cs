@@ -1,4 +1,8 @@
+using RemoteControl.Core.Video;
+using RemoteControl.Core.Protocol.V2.Commands;
 using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Input;
+using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Metrics;
 using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
@@ -6,6 +10,11 @@ using RemoteControl.Core.Protocol.V2.Extensions;
 using RemoteControl.Core.Protocol.V2.Protocols;
 using RemoteControl.Core.Protocol.V2.Sessions;
 using RemoteControl.Core.Video.V2;
+
+// Записи ввода (InputRecord/InputInjector) исторически лежат в старом пространстве имён.
+// Это не работа со старым протоколом, а готовая обвязка SendInput: вынесем её в Core*Input
+// отдельным коммитом, тогда прагма уйдёт.
+#pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
 namespace RemoteControl.Server.V2;
 
@@ -32,6 +41,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private SessionTicket? _ticket;
+    private readonly InputInjector _injector = new();
     private ScreenVideoSource? _source;
     private ScreenStreamPump? _pump;
     private Task? _pumpTask;
@@ -91,6 +101,14 @@ public sealed class V2ScreenSession : IAsyncDisposable
                     Log.Debug($"[{_address}] запрос опорного кадра (режим просмотра)", nameof(V2ScreenSession));
                     break;
 
+                case CommandType.MouseButton:
+                    HandleMouseButton(data);
+                    break;
+
+                case CommandType.MouseWheel:
+                    HandleMouseWheel(data);
+                    break;
+
                 case CommandType.Bye:
                     _protocol.Close();
                     break;
@@ -102,6 +120,73 @@ public sealed class V2ScreenSession : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Нажатие или отпускание кнопки мыши. Координаты приходят в долях 0..65535 — ровно в том
+    /// виде, в каком их ждёт инжектор, поэтому пересчитывать ничего не нужно: он сам
+    /// разворачивает долю по прямоугольнику виртуального стола (с учётом отрицательных начал).
+    /// </summary>
+    private void HandleMouseButton(byte[] data)
+    {
+        var reader = new CommandReader(data);
+        if (!reader.TryReadUInt16(out var x) || !reader.TryReadUInt16(out var y) ||
+            !reader.TryReadUInt16(out var buttonValue) || !reader.TryReadUInt16(out var stateValue))
+        {
+            Log.Warn($"[{_address}] кнопка мыши не разобрана: мало данных", nameof(V2ScreenSession));
+            return;
+        }
+
+        var button = (MouseButtonKind)buttonValue;
+        var down = (MouseButtonState)stateValue == MouseButtonState.Down;
+        var records = new List<InputRecord>
+        {
+            InputRecord.MouseButton(ToInjectorButton(button), down, x, y, Environment.TickCount),
+        };
+        Inject(records, $"{button} {(down ? "вниз" : "вверх")}");
+    }
+
+    /// <summary>Прокрутка колеса в точке: 120 — один щелчок, положительная величина — от себя.</summary>
+    private void HandleMouseWheel(byte[] data)
+    {
+        var reader = new CommandReader(data);
+        if (!reader.TryReadUInt16(out var x) || !reader.TryReadUInt16(out var y) ||
+            !reader.TryReadInt32(out var delta))
+        {
+            Log.Warn($"[{_address}] колесо не разобрано: мало данных", nameof(V2ScreenSession));
+            return;
+        }
+
+        var records = new List<InputRecord>
+        {
+            InputRecord.MouseWheel((short)Math.Clamp(delta, short.MinValue, short.MaxValue), false, x, y,
+                Environment.TickCount),
+        };
+        Inject(records, $"колесо {delta}");
+    }
+
+    /// <summary>Внедряет записи ввода в прямоугольник виртуального стола.</summary>
+    private void Inject(List<InputRecord> records, string what)
+    {
+        var info = ScreenInfoProvider.Query(captureAllMonitors: true);
+        var sourceRect = ScreenInfoProvider.CaptureRectangle(info);
+        if (!_injector.Inject(records, sourceRect, out var error))
+        {
+            Log.Warn($"[{_address}] ввод не внедрён ({what}): {error}", nameof(V2ScreenSession));
+        }
+        else
+        {
+            Log.Debug($"[{_address}] ввод: {what}", nameof(V2ScreenSession));
+        }
+    }
+
+    /// <summary>Кнопка нового протокола → номер кнопки, который понимает инжектор.</summary>
+    private static int ToInjectorButton(MouseButtonKind button) => button switch
+    {
+        MouseButtonKind.Left => 0,
+        MouseButtonKind.Right => 1,
+        MouseButtonKind.Middle => 2,
+        MouseButtonKind.XButton1 => 3,
+        _ => 4,
+    };
     private async Task HandleLoginAsync(byte[] data)
     {
         if (!BaseCommandData.TryDecode<LoginCommand>(data, out var command, out var error) || command is null)
