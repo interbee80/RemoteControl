@@ -676,12 +676,39 @@
         <Setter Property="Margin" Value="0,2,0,0"/>
     </Style>
 
+    <!-- Плитка подключения: иконка ПК и подпись. Выбранную плитку видно по заливке и
+         акцентной рамке — от выбора зависят команды меню («Редактировать», «Удалить»,
+         «Подключиться»), поэтому он должен читаться без наведения мыши. Раньше шаблон пункта
+         списка был пустым (только прозрачная рамка), и выбранная плитка ничем не отличалась. -->
     <Style x:Key="ConnectionTile" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
         <Setter Property="Width" Value="108"/>
         <Setter Property="Padding" Value="6,8"/>
         <Setter Property="Margin" Value="3"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Tile" Background="Transparent" BorderBrush="Transparent"
+                            BorderThickness="1" CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Tile" Property="Background" Value="{StaticResource CardBrush}"/>
+                            <Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource EdgeBrush}"/>
+                        </Trigger>
+                        <!-- После наведения: выбранная плитка остаётся выделенной и под курсором -->
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Tile" Property="Background" Value="{StaticResource CardActiveBrush}"/>
+                            <Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style x:Key="ConnectionTiles" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
