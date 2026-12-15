@@ -1,3 +1,4 @@
+using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Mvvm;
 using System.Windows.Media;
@@ -20,6 +21,7 @@ namespace RemoteControl.Client.Models;
 public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 {
     private readonly DispatcherTimer _timer;
+    private readonly KeyboardCapture _keyboard = new();
 
     private V2ViewSession? _session;
     private WriteableBitmap? _bitmap;
@@ -31,6 +33,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     private const int MoveIntervalMs = 15;
     private string _status = "Подключение…";
     private ImageSource? _image;
+    private bool _keyboardCaptured;
     private bool _isConnected;
 
     public ActiveSession(string host, int port, string title)
@@ -38,6 +41,10 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         Host = host;
         Port = port;
         Title = title;
+
+        _keyboard.KeySent += command => Send(protocol => protocol.SendKeyAsync(command));
+        _keyboard.StateChanged += enabled => KeyboardCaptured = enabled;
+        _keyboard.ExitRequested += ReleaseKeyboard;
 
         _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(40) };
         _timer.Tick += (_, _) => Render();
@@ -64,6 +71,28 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         get => _image;
         private set => SetProperty(ref _image, value);
     }
+
+    /// <summary>Клавиатура перехвачена этим сеансом: клавиши уходят на сервер.</summary>
+    public bool KeyboardCaptured
+    {
+        get => _keyboardCaptured;
+        private set => SetProperty(ref _keyboardCaptured, value);
+    }
+
+    /// <summary>Включает перехват клавиатуры (фокус на области экрана).</summary>
+    public void CaptureKeyboard()
+    {
+        if (_session is not null)
+        {
+            _keyboard.Enable();
+        }
+    }
+
+    /// <summary>
+    /// Выключает перехват и отпускает нажатое: вызывается при уходе фокуса, смене вкладки,
+    /// закрытии сеанса и по комбинации выхода.
+    /// </summary>
+    public void ReleaseKeyboard() => _keyboard.Disable();
 
     /// <summary>Сеанс установлен.</summary>
     public bool IsConnected
@@ -210,6 +239,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _timer.Stop();
+        _keyboard.Dispose();
         if (_session is null)
         {
             return;

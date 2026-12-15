@@ -30,6 +30,7 @@ public partial class V2ViewWindow : Window
     private long _shownVersion = -1;
     private int _framesShown;
     private bool _connecting;
+    private readonly KeyboardCapture _keyboard = new();
 
     private V2ViewWindow(string host, int port, string password)
     {
@@ -50,6 +51,9 @@ public partial class V2ViewWindow : Window
         StatusText.Text = "Укажите адрес сервера и пароль, затем «Подключиться».";
 
         _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(40) };
+        _keyboard.KeySent += command => _ = _session?.SendKeyAsync(command);
+        _keyboard.ExitRequested += () => _keyboard.Disable();
+
         _timer.Tick += (_, _) => Render();
         _timer.Start();
 
@@ -65,6 +69,7 @@ public partial class V2ViewWindow : Window
         Closed += async (_, _) =>
         {
             _timer.Stop();
+            _keyboard.Dispose();
             await ShutdownSessionAsync();
         };
     }
@@ -158,6 +163,12 @@ public partial class V2ViewWindow : Window
         }
     }
 
+    private void OnScreenGotFocus(object sender, KeyboardFocusChangedEventArgs e)
+        => _keyboard.Enable();
+
+    private void OnScreenLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+        => _keyboard.Disable();
+
     private void OnScreenMouseMove(object sender, MouseEventArgs e)
     {
         if (ScreenPointer.TryMap(ScreenImage, e.GetPosition(ScreenImage), out var x, out var y))
@@ -175,6 +186,7 @@ public partial class V2ViewWindow : Window
 
         _session?.SendMouseButtonAsync(x, y, button, MouseButtonAction.Down);
         ScreenImage.CaptureMouse();
+        ScreenImage.Focus();
         e.Handled = true;
     }
 

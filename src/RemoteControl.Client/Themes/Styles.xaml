@@ -794,7 +794,17 @@
         <Setter Property="FontFamily" Value="Consolas"/>
     </Style>
 
+    <!-- ===== Уведомление о перехвате ввода ===== -->
+
+    <Style x:Key="CaptureNotice" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource WarningBrush}"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="0,4,8,4"/>
+    </Style>
+
 </ResourceDictionary>
+
 
 
 

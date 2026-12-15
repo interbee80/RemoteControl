@@ -84,7 +84,12 @@
                     <DataTemplate>
                         <DockPanel>
                             <Border DockPanel.Dock="Bottom" Style="{StaticResource ScreenStatusBar}">
-                                <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}"/>
+                                <StackPanel Style="{StaticResource StackPanelHorizontal}">
+                                    <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}"/>
+                                    <TextBlock Text="Ввод перехвачен: Ctrl+Alt+Shift+Q — выход"
+                                               Style="{StaticResource CaptureNotice}"
+                                               Visibility="{Binding KeyboardCaptured, Converter={StaticResource BoolToVisibility}}"/>
+                                </StackPanel>
                             </Border>
                             <Border Style="{StaticResource ScreenHost}">
                                 <Image Source="{Binding Image}" Style="{StaticResource ScreenImage}"

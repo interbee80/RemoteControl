@@ -38,6 +38,24 @@ public partial class ShellWindow : Window
         Closed += async (_, _) => await _viewModel.ShutdownAsync();
     }
 
+    /// <summary>Фокус пришёл на область экрана — включаем перехват клавиатуры.</summary>
+    private void OnScreenGotFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is Image { DataContext: ActiveSession session })
+        {
+            session.CaptureKeyboard();
+        }
+    }
+
+    /// <summary>Фокус ушёл с области экрана — перехват снимается, нажатое отпускается.</summary>
+    private void OnScreenLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is Image { DataContext: ActiveSession session })
+        {
+            session.ReleaseKeyboard();
+        }
+    }
+
     private void OnScreenMouseMove(object sender, MouseEventArgs e)
     {
         if (sender is not Image image || image.DataContext is not ActiveSession session)
@@ -65,6 +83,9 @@ public partial class ShellWindow : Window
 
         session.SendMouseButton(x, y, button, MouseButtonAction.Down);
         image.CaptureMouse();
+
+        // Фокус — на поверхности экрана: без него клавиши остались бы локальными.
+        image.Focus();
         e.Handled = true;
     }
 
