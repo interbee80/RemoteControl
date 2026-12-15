@@ -133,9 +133,15 @@ public sealed class V2ScreenSession : IAsyncDisposable
         var down = command.Action == MouseButtonAction.Down;
         var x = command.X;
         var y = command.Y;
+        var timestamp = Environment.TickCount;
+
+        // Кнопка в SendInput координат не несёт: запись с LEFT/RIGHTDOWN не двигает курсор,
+        // клик случился бы там, где он стоял. Поэтому сначала перемещение в точку, затем кнопка —
+        // двумя записями одного вызова, чтобы курсор не успел уехать между ними.
         var records = new List<InputRecord>
         {
-            InputRecord.MouseButton(ToInjectorButton(button), down, x, y, Environment.TickCount),
+            InputRecord.MouseMove(x, y, timestamp),
+            InputRecord.MouseButton(ToInjectorButton(button), down, x, y, timestamp),
         };
         Inject(records, $"{button} {(down ? "вниз" : "вверх")}");
     }
