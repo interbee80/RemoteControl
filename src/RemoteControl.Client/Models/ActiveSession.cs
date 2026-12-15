@@ -44,7 +44,16 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
         _keyboard.KeySent += command => Send(protocol => protocol.SendKeyAsync(command));
         _keyboard.StateChanged += enabled => KeyboardCaptured = enabled;
-        _keyboard.ExitRequested += ReleaseKeyboard;
+        _keyboard.SecureAttentionRequested += () =>
+        {
+            Send(protocol => protocol.SendSecureAttentionAsync());
+            Status = "Отправлено защищённое внимание (Ctrl+Alt+Del на сервере).";
+        };
+        _keyboard.ExitRequested += () =>
+        {
+            ReleaseKeyboard();
+            Status = "Перехват снят: клавиатура снова ваша (Ctrl+Alt+Shift+Q — выйти в любой момент).";
+        };
         _keyboard.Failed += reason => Status = $"Перехват ввода не включён: {reason}";
 
         _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(40) };

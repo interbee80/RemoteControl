@@ -194,6 +194,10 @@ public sealed class V2ViewSession : IAsyncDisposable
     public Task SendMouseButtonAsync(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
         => _control.Send(new MouseButtonCommand(x, y, button, state), _cts.Token);
 
+    /// <summary>Просит сервер отправить защищённое внимание (Ctrl+Alt+Del).</summary>
+    public Task SendSecureAttentionAsync()
+        => _control.Send(new SecureAttentionCommand(), _cts.Token);
+
     /// <summary>Отправляет нажатие или отпускание клавиши.</summary>
     public Task SendKeyAsync(KeyCommand command)
         => _control.Send(command, _cts.Token);

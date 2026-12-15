@@ -38,6 +38,9 @@ public sealed class KeyboardCapture : IDisposable
     /// <summary>Захват не удалось включить: причина для строки состояния.</summary>
     public event Action<string>? Failed;
 
+    /// <summary>Запрошено защищённое внимание (Ctrl+Alt+End — аналог Ctrl+Alt+Del).</summary>
+    public event Action? SecureAttentionRequested;
+
     /// <summary>Запрошен выход из захвата (Ctrl+Alt+Shift+Q).</summary>
     public event Action? ExitRequested;
 
@@ -46,6 +49,7 @@ public sealed class KeyboardCapture : IDisposable
     private const int VirtualMenu = 0x12;
     private const int VirtualShift = 0x10;
     private const int VirtualQ = 0x51;
+    private const int VirtualEnd = 0x23;
 
     /// <summary>Захват включён.</summary>
     public bool IsEnabled => _enabled;
@@ -128,15 +132,29 @@ public sealed class KeyboardCapture : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Ctrl+Alt+Shift+Q. Проверяется по текущему состоянию модификаторов, поэтому порядок
+    /// нажатия не важен: главное, что все три зажаты в момент Q.
+    /// </summary>
     private bool IsExitCombination(int virtualKey)
-        => _ctrl && _alt && _shift && virtualKey == VirtualQ;
+        => _ctrl && _alt && _shift && virtualKey is VirtualQ or 0x51;
 
     private void OnKeyboardEvent(int virtualKey, int scanCode, bool down, bool extended)
     {
         TrackModifiers(virtualKey, down);
 
+        // Ctrl+Alt+Del перехватить нельзя: сочетание обрабатывает ядро Windows. Как и в RDP,
+        // его роль играет Ctrl+Alt+End — сервер отправит защищённое внимание сам.
+        if (_ctrl && _alt && virtualKey == VirtualEnd && down)
+        {
+            SecureAttentionRequested?.Invoke();
+            return;
+        }
+
         if (IsExitCombination(virtualKey) && down)
         {
+            // Клавиши-модификаторы к этому моменту уже ушли на сервер как Down; Disable()
+            // отпустит их, поэтому здесь ничего не отправляем и Q на сервер не пускаем.
             ExitRequested?.Invoke();
             return;
         }
@@ -160,11 +178,14 @@ public sealed class KeyboardCapture : IDisposable
     /// <summary>Запоминает состояние модификаторов — по ним распознаётся комбинация выхода.</summary>
     private void TrackModifiers(int virtualKey, bool down)
     {
+        // Хук отдаёт и общий код (VK_CONTROL), и конкретный (VK_LCONTROL/VK_RCONTROL) — в
+        // зависимости от того, какая клавиша нажата и что знает система. Учитываем оба вида,
+        // иначе комбинация выхода не распознаётся.
         var left = virtualKey switch
         {
-            0xA2 or 0xA3 => VirtualControl,
-            0xA4 or 0xA5 => VirtualMenu,
-            0xA0 or 0xA1 => VirtualShift,
+            0x11 or 0xA2 or 0xA3 => VirtualControl,
+            0x12 or 0xA4 or 0xA5 => VirtualMenu,
+            0x10 or 0xA0 or 0xA1 => VirtualShift,
             _ => 0,
         };
 
