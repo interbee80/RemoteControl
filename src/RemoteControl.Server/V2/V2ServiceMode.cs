@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Util;
 using RemoteControl.Core.Video.V2;
 using RemoteControl.Server.Service;
 
@@ -37,6 +38,9 @@ public static class V2ServiceMode
     /// <summary>Работа службы: поднимает сервер и держит его до остановки.</summary>
     public static int Run()
     {
+        // Службе нужен свой журнал: без него отладка невозможна — консоли у неё нет.
+        ConfigureServiceLog();
+
         V2ServiceConfig config;
         string? newPassword;
         try
@@ -59,6 +63,8 @@ public static class V2ServiceMode
 
         var started = RcWindowsService.TryRunAsService(ServiceName, cancellationToken =>
         {
+            Log.Info($"Служба слушает {config.Port}, кадров {config.FrameRate}, JPEG {config.Quality}",
+                nameof(V2ServiceMode));
             var server = new V2ScreenServer(IPAddress.Any, config.Port, TryCertificate(config),
                 config.PasswordHash,
                 new VideoEncoderSettings { JpegQuality = config.Quality, KeyFrameIntervalMs = 2000 },
@@ -87,6 +93,26 @@ public static class V2ServiceMode
         }
 
         return certificate;
+    }
+
+    /// <summary>
+    /// Журнал службы в данных сервера: %ProgramData%\RemoteControl\logs\server.log.
+    /// Уровень берётся из v2.json, по умолчанию Info.
+    /// </summary>
+    private static void ConfigureServiceLog()
+    {
+        try
+        {
+            var directory = Path.Combine(RcPaths.ServerRoot, "logs");
+            Directory.CreateDirectory(directory);
+            Log.Configure(directory, "server", LogLevel.Debug, echoToConsole: false);
+            Log.Info($"Служба {ServiceName} запускается, журнал: {directory}", nameof(V2ServiceMode));
+        }
+        catch (Exception ex)
+        {
+            // Каталог данных может быть недоступен до установки — служба всё равно стартует.
+            Log.Warn($"Журнал службы не настроен: {ex.Message}", nameof(V2ServiceMode));
+        }
     }
 
     private static bool Has(string[] args, string name)
