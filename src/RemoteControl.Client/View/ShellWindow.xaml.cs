@@ -170,6 +170,10 @@ public partial class ShellWindow : Window
     private void OnContextEdit(object sender, RoutedEventArgs e)
         => _viewModel.EditConnection(GetConnection(sender));
 
+    /// <summary>Обновление сервера из списка подключений: при необходимости сначала вход.</summary>
+    private void OnContextUpdateServer(object sender, RoutedEventArgs e)
+        => _ = _viewModel.UpdateServerOfAsync(GetConnection(sender));
+
     private void OnContextDelete(object sender, RoutedEventArgs e)
         => _viewModel.DeleteConnection(GetConnection(sender));
 

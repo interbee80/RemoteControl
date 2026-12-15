@@ -109,12 +109,18 @@ public sealed class ShellViewModel : ObservableObject
     private bool CanConnect => SelectedConnection is not null && !_isConnecting;
 
     /// <summary>Подключается к выбранной плитке и открывает вкладку.</summary>
-    public async Task ConnectAsync()
+    public Task ConnectAsync() => ConnectAsync(SelectedConnection);
+
+    /// <summary>
+    /// Подключается к указанному подключению и открывает вкладку. Возвращает сеанс или
+    /// <c>null</c>, если подключиться не удалось (причина при этом уже в <see cref="Status"/>).
+    /// </summary>
+    public async Task<ActiveSession?> ConnectAsync(SavedConnection? connection)
     {
-        var target = SelectedConnection;
+        var target = connection ?? SelectedConnection;
         if (target is null || _isConnecting)
         {
-            return;
+            return null;
         }
 
         // Пароля нет — просим параметры, и если их сохранили, подключаемся уже с ними.
@@ -124,7 +130,7 @@ public sealed class ShellViewModel : ObservableObject
             if (edited is null)
             {
                 Status = "Нет данных для входа: откройте параметры подключения.";
-                return;
+                return null;
             }
 
             target = edited;
@@ -154,7 +160,10 @@ public sealed class ShellViewModel : ObservableObject
         {
             Sessions.Remove(session);
             ActiveSession = Sessions.LastOrDefault();
+            return null;
         }
+
+        return session;
     }
 
     /// <summary>Добавляет подключение через окно параметров.</summary>
@@ -230,16 +239,56 @@ public sealed class ShellViewModel : ObservableObject
     /// <summary>Отправляет на сервер встроенный пакет обновления.</summary>
     public async Task UpdateServerAsync()
     {
-        var session = ActiveSession;
-        if (session is null)
+        if (ActiveSession is { } session)
+        {
+            await SendUpdateAsync(session);
+        }
+    }
+
+    /// <summary>
+    /// Обновление сервера прямо из списка подключений. Если сеанс к нему ещё не открыт —
+    /// сначала подключаемся: пакет передаётся только по вошедшему соединению, иначе его
+    /// пришлось бы отправлять в обход входа, которого нет.
+    /// </summary>
+    public async Task UpdateServerOfAsync(SavedConnection? connection)
+    {
+        var target = connection ?? SelectedConnection;
+        if (target is null)
         {
             return;
         }
 
+        var session = FindSession(target);
+        if (session is null)
+        {
+            Status = $"Подключение к {target.Address} для обновления…";
+            session = await ConnectAsync(target);
+            if (session is null)
+            {
+                return; // причина уже в строке состояния
+            }
+        }
+
+        await SendUpdateAsync(session);
+    }
+
+    /// <summary>
+    /// Открытый сеанс к этому подключению (тот же адрес и порт) или <c>null</c>. Отключённый
+    /// сеанс не годится: пакет передаётся по живому соединению, поэтому его место займёт новый.
+    /// </summary>
+    private ActiveSession? FindSession(SavedConnection connection)
+        => Sessions.FirstOrDefault(session =>
+            session.IsConnected &&
+            session.Port == connection.Port &&
+            string.Equals(session.Host, connection.Host, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Передаёт встроенный пакет на сервер и показывает ход в строке состояния.</summary>
+    private async Task SendUpdateAsync(ActiveSession session)
+    {
         var version = ServerUpdater.EmbeddedVersion;
         Status = version is null
             ? "Обновление недоступно: клиент собран без встроенного пакета."
-            : $"Отправляю обновление {version}…";
+            : $"Отправляю обновление {version} на {session.Title}…";
 
         var result = await session.UpdateServerAsync();
         Status = result.Message;

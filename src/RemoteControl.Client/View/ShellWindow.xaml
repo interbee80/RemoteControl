@@ -51,6 +51,7 @@
                                     <StackPanel.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="Подключиться" Click="OnContextConnect"/>
+                                            <MenuItem Header="Обновить сервер…" Click="OnContextUpdateServer"/>
                                             <Separator/>
                                             <MenuItem Header="Редактировать…" Click="OnContextEdit"/>
                                             <MenuItem Header="Удалить" Click="OnContextDelete"/>
