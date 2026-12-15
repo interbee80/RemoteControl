@@ -30,8 +30,17 @@ public sealed class VideoFrameEncoder : IDisposable
     private int _frameId;
     private DateTime _lastKeyFrameUtc = DateTime.MinValue;
 
-    public VideoFrameEncoder(VideoEncoderSettings? settings = null)
-        => _settings = settings ?? VideoEncoderSettings.Default;
+    /// <param name="settings">Настройки кодирования.</param>
+    /// <param name="startFrameId">
+    /// С какого номера продолжать нумерацию. Нужен при смене настроек на ходу: приёмник
+    /// отбрасывает кадры, которые не новее уже собранного, поэтому новый кодировщик обязан
+    /// продолжить счёт, а не начинать с нуля — иначе картинка замирает, пока он не догонит.
+    /// </param>
+    public VideoFrameEncoder(VideoEncoderSettings? settings = null, int startFrameId = 0)
+    {
+        _settings = settings ?? VideoEncoderSettings.Default;
+        _frameId = Math.Max(0, startFrameId);
+    }
 
     /// <summary>Действующие настройки кодирования.</summary>
     public VideoEncoderSettings Settings => _settings;

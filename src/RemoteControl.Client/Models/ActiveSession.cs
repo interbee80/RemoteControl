@@ -359,9 +359,9 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
         window.BeginInvoke(() =>
         {
-            _bitmap = new WriteableBitmap(screen.ImageWidth, screen.ImageHeight, 96, 96, PixelFormats.Bgra32, null);
-            Image = _bitmap;
-            _shownVersion = -1;
+            // Битмап здесь НЕ создаём: новый WriteableBitmap пуст, и подмена источника
+            // показывала чёрный экран, пока в него не запишут первый кадр. Новый размер
+            // заметит отрисовка и подменит источник вместе с содержимым.
             Status = $"Экран {screen.SourceWidth}×{screen.SourceHeight} → " +
                      $"{screen.ImageWidth}×{screen.ImageHeight}, «{screen.DesktopName}»";
         });
@@ -394,23 +394,47 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     private void RenderCore()
     {
         var session = _session;
-        var bitmap = _bitmap;
-        if (session is null || bitmap is null)
+        if (session is null)
         {
             return;
         }
 
         var receiver = session.Receiver;
-        if (receiver.Version == _shownVersion || receiver.Width == 0 || receiver.Height == 0)
+        if (receiver.Width == 0 || receiver.Height == 0)
+        {
+            return;
+        }
+
+        // Пустой буфер не показываем вовсе: после смены размера экрана в нём ещё нет картинки,
+        // и запись такого буфера выглядела как чёрный кадр. Ждём первый тайл.
+        if (!receiver.HasContent)
+        {
+            return;
+        }
+
+        var bitmap = _bitmap;
+        if (bitmap is null || bitmap.PixelWidth != receiver.Width || bitmap.PixelHeight != receiver.Height)
+        {
+            // Новый размер: создаём битмап и сразу наполняем его содержимым, и только потом
+            // подменяем источник — так на экране не бывает пустого кадра.
+            bitmap = new WriteableBitmap(receiver.Width, receiver.Height, 96, 96, PixelFormats.Bgra32, null);
+            _bitmap = bitmap;
+            bitmap.WritePixels(new System.Windows.Int32Rect(0, 0, receiver.Width, receiver.Height),
+                receiver.RawBuffer, receiver.Stride, 0);
+            Image = bitmap;
+            _shownVersion = receiver.Version;
+            _framesShown++;
+            return;
+        }
+
+        if (receiver.Version == _shownVersion)
         {
             return;
         }
 
         var buffer = receiver.RawBuffer;
-        if (buffer.Length < receiver.Stride * receiver.Height ||
-            bitmap.PixelWidth != receiver.Width || bitmap.PixelHeight != receiver.Height)
+        if (buffer.Length < receiver.Stride * receiver.Height)
         {
-            _shownVersion = -1;
             return;
         }
 

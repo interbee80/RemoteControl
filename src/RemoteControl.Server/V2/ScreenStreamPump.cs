@@ -51,8 +51,11 @@ public sealed class ScreenStreamPump : IDisposable
     /// <summary>Меняет частоту кадров и качество на ходу (после <c>ConfigSet</c>).</summary>
     public void ApplySettings(VideoEncoderSettings settings, int frameRate)
     {
+        // Нумерацию кадров продолжаем: приёмник отбрасывает всё, что не новее собранного,
+        // и после сброса счётчика картинка замирала до тех пор, пока он не догонит прежние номера.
+        var nextFrameId = _encoder.LastFrameId;
         _encoder.Dispose();
-        _encoder = new VideoFrameEncoder(settings);
+        _encoder = new VideoFrameEncoder(settings, nextFrameId);
         _frameRate = Math.Clamp(frameRate, 1, 60);
         _nextFrameDueMs = 0;
     }

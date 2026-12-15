@@ -59,6 +59,12 @@ public sealed class VideoFrameReceiver : IDisposable
     /// <summary>Поколение геометрии, под которое выделен буфер.</summary>
     public ushort GeometryId => _geometryId;
 
+    /// <summary>
+    /// В буфере есть картинка: хотя бы один тайл лёг после выделения буфера. Клиент по этому
+    /// признаку не показывает пустой (чёрный) буфер при смене размера экрана.
+    /// </summary>
+    public bool HasContent { get; private set; }
+
     /// <summary>Сколько тайлов применено.</summary>
     public long TilesApplied { get; private set; }
 
@@ -91,6 +97,8 @@ public sealed class VideoFrameReceiver : IDisposable
 
         if (resized)
         {
+            // Буфер новый и пустой: до первого тайла показывать его нельзя — будет чёрный экран.
+            HasContent = false;
             Version++;
         }
 
@@ -122,11 +130,10 @@ public sealed class VideoFrameReceiver : IDisposable
         _receivedTiles = 0;
         _frameActive = begin.TileCount > 0;
 
-        if (begin.IsKeyFrame)
-        {
-            Array.Clear(_buffer);
-            Version++;
-        }
+        // Опорный кадр буфер НЕ обнуляет: он и так покрывает весь экран, а обнуление
+        // показывало чёрный кадр — клиент успевал нарисовать пустой буфер до прихода тайлов.
+        // Видно это тем сильнее, чем медленнее канал; на петле окно длиной в миллисекунду,
+        // по сети — заметное мигание.
 
         if (!_frameActive)
         {
@@ -165,6 +172,7 @@ public sealed class VideoFrameReceiver : IDisposable
             return false;
         }
 
+        HasContent = true;
         TilesApplied++;
         Version++;
         _receivedTiles++;

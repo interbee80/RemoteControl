@@ -64,6 +64,7 @@ public static class SelfTest
             ("Настройка передачи v2: поля с идентификатором и длиной", TestTransferConfig),
             ("Настройка канала v2: частота и качество меняются на ходу", TestLiveChannelConfig),
             ("Видео v2: экран, кадр, тайлы и курсор", TestVideoCommands),
+            ("Видео v2: опорный кадр не гасит картинку и не сбрасывает нумерацию", TestKeyFrameKeepsPicture),
             ("Соединения данных v2: привязка по токену", TestDataConnections),
             ("Видео v2 по сокету: кадры, тайлы и сборка картинки", TestVideoStreaming),
             ("Обновление v2: заявка, куски и защита от двух клиентов", TestUpdateCoordinator),
@@ -1723,6 +1724,79 @@ public static class SelfTest
             listener.Stop();
         }
     }
+    /// <summary>
+    /// Опорный кадр не превращает экран в чёрный и не сбрасывает нумерацию кадров.
+    /// </summary>
+    /// <remarks>
+    /// Обе ошибки видит пользователь, а не тест: приёмник обнулял буфер на каждом опорном кадре,
+    /// и клиент успевал нарисовать пустой буфер — «мелькает чёрным», тем заметнее, чем медленнее
+    /// канал. А смена настроек на ходу создавала кодировщик с нумерацией с нуля: приёмник
+    /// отбрасывал его кадры как устаревшие, пока счётчик не догонит прежние номера, — картинка
+    /// замирала.
+    /// </remarks>
+    private static bool TestKeyFrameKeepsPicture()
+    {
+        const int width = 160;
+        const int height = 120;
+
+        using var source = new FrameBuffer(width, height);
+        FillFrameBuffer(source, 0, 0, 0);
+        FillFrameRect(source, new Rectangle(10, 10, 40, 30), 200, 0, 0);
+
+        using var encoder = new VideoFrameEncoder(new VideoEncoderSettings { JpegQuality = 80, KeyFrameIntervalMs = 0 });
+        using var receiver = new VideoFrameReceiver();
+        var screen = new VideoScreenInfoCommand(1, VideoScreenInfoCommand.AllMonitors, DesktopKind.Default,
+            0, 0, width, height, width, height, 1.0, "Default");
+
+        Assert(receiver.ApplyGeometry(screen), "геометрия не применена");
+        Assert(!receiver.HasContent, "до первого тайла в буфере не должно быть картинки");
+
+        var first = encoder.Encode(source, 1, forceKeyFrame: true);
+        Assert(first is not null, "опорный кадр не закодирован");
+        Assert(receiver.ApplyBegin(first!.Begin), "опорный кадр не принят");
+        foreach (var tile in first.Tiles)
+        {
+            Assert(receiver.ApplyTile(tile), "тайл кадра не применён");
+        }
+
+        Assert(receiver.HasContent, "после тайлов в буфере должна быть картинка");
+        var versionAfterFirst = receiver.Version;
+        var picture = receiver.RawBuffer.AsSpan(0, receiver.Stride * receiver.Height).ToArray();
+
+        // Картинка меняется: иначе тайлы второго кадра несли бы те же пиксели и проверка
+        // «изображение изменилось» ничего бы не значила.
+        FillFrameRect(source, new Rectangle(60, 60, 40, 30), 0, 200, 0);
+
+        // Второй опорный кадр: буфер обязан остаться прежним до прихода его тайлов.
+        var second = encoder.Encode(source, 1, forceKeyFrame: true);
+        Assert(second is not null && second.IsKeyFrame, "второй кадр не опорный");
+        Assert(receiver.ApplyBegin(second!.Begin), "второй опорный кадр не принят");
+        Assert(receiver.RawBuffer.AsSpan(0, receiver.Stride * receiver.Height).SequenceEqual(picture),
+            "опорный кадр обнулил буфер — клиент покажет чёрный экран");
+        Assert(receiver.HasContent, "опорный кадр сбросил признак «в буфере есть картинка»");
+        Assert(receiver.Version == versionAfterFirst,
+            "опорный кадр поднял версию без новых пикселей — клиент нарисует кадр зря");
+
+        foreach (var tile in second.Tiles)
+        {
+            Assert(receiver.ApplyTile(tile), "тайл второго кадра не применён");
+        }
+
+        Assert(!receiver.RawBuffer.AsSpan(0, receiver.Stride * receiver.Height).SequenceEqual(picture),
+            "тайлы второго кадра не изменили изображение");
+
+        // Смена настроек на ходу: новый кодировщик обязан продолжить нумерацию, иначе приёмник
+        // отбросит его кадры как устаревшие и картинка замрёт.
+        var lastFrameId = encoder.LastFrameId;
+        using var rerated = new VideoFrameEncoder(new VideoEncoderSettings { JpegQuality = 40 }, lastFrameId);
+        var third = rerated.Encode(source, 1, forceKeyFrame: true);
+        Assert(third is not null, "кадр после смены настроек не закодирован");
+        Assert(third!.Begin.FrameId == lastFrameId + 1,
+            $"нумерация после смены настроек началась с {third.Begin.FrameId}, ожидалось {lastFrameId + 1}");
+        Assert(receiver.ApplyBegin(third.Begin), "кадр после смены настроек отброшен приёмником");
+        return true;
+    }
+
     private static bool TestVideoCommands()
     {
         // 1. Геометрия экрана.
