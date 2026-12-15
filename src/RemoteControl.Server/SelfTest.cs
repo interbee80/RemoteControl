@@ -65,6 +65,9 @@ public static class SelfTest
             ("Соединения данных v2: привязка по токену", TestDataConnections),
             ("Видео v2 по сокету: кадры, тайлы и сборка картинки", TestVideoStreaming),
             ("Обновление v2: заявка, куски и защита от двух клиентов", TestUpdateCoordinator),
+            ("Обновление v2: подтверждение запускает установку, отказ освобождает передачу", TestUpdateInstallOnCommit),
+            ("Обновление: пакет применяется к каталогу программы отдельным процессом", TestApplyUpdateToDirectory),
+            ("Сборка: режимы установки не отключены вместе со старым протоколом", TestLegacyGateKeepsInstallerModes),
             ("Просмотр экрана v2: сквозной путь с живым захватом", TestV2ScreenStream),
             ("Сервер экрана в сеансе: служба и процесс договариваются аргументами", TestSessionHostArguments),
         };
@@ -2181,6 +2184,249 @@ public static class SelfTest
                 Directory.Delete(root, recursive: true);
             }
         }
+    }
+
+    /// <summary>
+    /// Подтверждение передачи запускает установку, а клиенту уходит «Applying»; если установщик
+    /// отказал — передача освобождается и клиенту уходит отказ.
+    /// </summary>
+    /// <remarks>
+    /// Без этой проверки сервер «применял» пакет, которого никто не ставил: журнал писал одно,
+    /// координатор навсегда оставался занятым, а клиент честно ждал перезапуска, которого не будет.
+    /// Установщик здесь подставной — настоящий останавливает службу и подменяет файлы программы.
+    /// </remarks>
+    private static bool TestUpdateInstallOnCommit() => RunUpdateInstallOnCommitAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunUpdateInstallOnCommitAsync()
+    {
+        const string password = "v2-selftest-password";
+        const string version = "99.0.2";
+
+        var root = Path.Combine(Path.GetTempPath(), "rcv2-commit-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(root);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        TcpClient? clientTcp = null;
+        TcpClient? serverTcp = null;
+        CommandProtocol? control = null;
+        V2.V2ScreenSession? session = null;
+
+        try
+        {
+            using var coordinator = new UpdateCoordinator(Path.Combine(root, "staging"),
+                TimeSpan.FromSeconds(60));
+            var installer = new SelfTestUpdateInstaller();
+            var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            clientTcp = new TcpClient { NoDelay = true };
+            await clientTcp.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+            serverTcp = await listener.AcceptTcpClientAsync(cts.Token);
+            listener.Stop();
+
+            // Сеанс — настоящий, только вместо сервера экрана и сокета TLS их заготовки:
+            // проверяется обработка команд обновления, а не передача картинки.
+            session = new V2.V2ScreenSession(serverTcp.GetStream(), new SessionTokenRegistry(),
+                PasswordHasher.Hash(password), "самотест", null, 5, coordinator, installer,
+                () => stopped.TrySetResult(true), cts.Token);
+
+            control = new CommandProtocol();
+            await control.Init(clientTcp.GetStream(), cts.Token);
+
+            var login = new TaskCompletionSource<LoginResultCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var decision = new TaskCompletionSource<UpdateDecisionCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<UpdateResultCommand?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            control.Recv += (type, data) =>
+            {
+                switch (type)
+                {
+                    case CommandType.LoginResult
+                        when BaseCommandData.TryDecode<LoginResultCommand>(data, out var loginResult, out _):
+                        login.TrySetResult(loginResult);
+                        break;
+
+                    case CommandType.UpdateDecision
+                        when BaseCommandData.TryDecode<UpdateDecisionCommand>(data, out var offered, out _):
+                        decision.TrySetResult(offered);
+                        break;
+
+                    case CommandType.UpdateResult
+                        when BaseCommandData.TryDecode<UpdateResultCommand>(data, out var applied, out _):
+                        result.TrySetResult(applied);
+                        break;
+                }
+            };
+
+            await control.Send(new LoginCommand(password), cts.Token);
+            var loginResult = await login.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+            Assert(loginResult?.IsSuccess == true,
+                $"вход не выполнен: {loginResult?.Status} {loginResult?.Text}");
+
+            // Одна передача целиком: заявка, куски по порядку, подтверждение.
+            async Task<UpdateResultCommand?> SendWholePackageAsync(byte[] payload, string packageVersion)
+            {
+                decision = new TaskCompletionSource<UpdateDecisionCommand?>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                result = new TaskCompletionSource<UpdateResultCommand?>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+
+                var hash = System.Security.Cryptography.SHA256.HashData(payload);
+                await control.Send(new UpdateOfferCommand(payload.Length, hash, packageVersion, "update.zip"),
+                    cts.Token);
+
+                var offered = await decision.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
+                Assert(offered?.Status == UpdateStatus.Accepted,
+                    $"заявка отклонена: {offered?.Status} {offered?.Reason}");
+
+                const int chunkBytes = 4096;
+                for (var offset = 0; offset < payload.Length; offset += chunkBytes)
+                {
+                    var length = Math.Min(chunkBytes, payload.Length - offset);
+                    await control.Send(
+                        new UpdateChunkCommand(offered!.TransferId, offset, payload.AsMemory(offset, length)),
+                        cts.Token);
+                }
+
+                await control.Send(new UpdateCommitCommand(offered!.TransferId), cts.Token);
+                return await result.Task.WaitAsync(TimeSpan.FromSeconds(30), cts.Token);
+            }
+
+            // 1. Установщик отказал: клиенту отказ, передача свободна, сервер продолжает работать.
+            installer.Refuse = true;
+            var refused = await SendWholePackageAsync(new byte[8192], "99.0.1");
+            Assert(refused?.Status == UpdateStatus.Failed,
+                $"при отказе установщика клиенту пришло: {refused?.Status}");
+            Assert(refused!.Reason.Contains("отказал", StringComparison.Ordinal),
+                $"причина отказа не передана: «{refused.Reason}»");
+            Assert(coordinator.State == UpdateState.Idle,
+                $"после отказа передача не освободилась: состояние {coordinator.State}");
+            Assert(!stopped.Task.IsCompleted, "сервер остановился при отказе установщика");
+
+            // 2. Установщик принял: клиенту «Applying», процесс останавливается ради подмены файлов.
+            installer.Refuse = false;
+            var appliedResult = await SendWholePackageAsync(new byte[4096], version);
+            Assert(appliedResult?.Status == UpdateStatus.Applying,
+                $"при успешной установке клиенту пришло: {appliedResult?.Status}");
+            Assert(appliedResult!.Version == version, $"версия в ответе: {appliedResult.Version}");
+            Assert(installer.Calls == 2 && installer.LastTicket?.ReceivedBytes == 4096,
+                "установщику передан не тот пакет");
+            Assert(installer.LastTicket is not null && File.Exists(installer.LastTicket.StagingPath),
+                "принятый пакет не сохранён к моменту установки");
+            Assert(await stopped.Task.WaitAsync(TimeSpan.FromSeconds(10), cts.Token),
+                "после запуска установки сервер не остановился");
+            Assert(coordinator.State == UpdateState.Applying,
+                $"применение не отмечено: состояние {coordinator.State}");
+            return true;
+        }
+        finally
+        {
+            if (control is not null)
+            {
+                await control.DisposeAsync();
+            }
+
+            if (session is not null)
+            {
+                await session.DisposeAsync();
+            }
+
+            clientTcp?.Dispose();
+            serverTcp?.Dispose();
+
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch
+            {
+                // каталог занят — уберёт система
+            }
+        }
+    }
+
+    /// <summary>
+    /// Пакет доезжает до каталога программы: подготовка по манифесту, затем отдельный процесс
+    /// (тот же, что запускает обновление из клиента) копирует проверенные файлы в каталог.
+    /// </summary>
+    /// <remarks>
+    /// Целевой каталог временный и службы на него не зарегистрировано, поэтому применяющий
+    /// процесс работает в портативном режиме: подменяет файлы и на этом заканчивает. Ждать
+    /// завершения процесса не нужно (<c>--wait-pid 0</c>): это тот же путь, что и у настоящего
+    /// обновления, только без остановки чужой службы.
+    /// </remarks>
+    private static bool TestApplyUpdateToDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rc-apply-" + Guid.NewGuid().ToString("N")[..8]);
+        var source = Path.Combine(root, "src");
+        var target = Path.Combine(root, "install");
+        var updates = Path.Combine(root, "updates");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(target);
+
+        // Резервная копия и журнал применяющего процесса — в свой каталог данных,
+        // а не в %ProgramData%: самотест не должен писать в настоящую установку.
+        Core.Util.RcPaths.OverrideServerRoot(root);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(source, "RemoteControl.Server.dll"),
+                System.Security.Cryptography.RandomNumberGenerator.GetBytes(64));
+            File.WriteAllText(Path.Combine(source, "RemoteControl.Core.dll"), new string('z', 1024));
+
+            var packagePath = Path.Combine(root, "update.zip");
+            Core.Update.UpdatePackage.Create(source, "98.0.0", packagePath);
+
+            Assert(UpdateApplier.TryStageFromFile(packagePath, "1.0.0", updates, out var staged,
+                    out var stageError),
+                "пакет не подготовлен к установке: " + stageError);
+
+            Assert(UpdateApplier.TryStartDetachedFromDirectory(staged!.StagingDirectory, staged.Manifest,
+                    target, 0, out var startError),
+                "применяющий процесс не запущен: " + startError);
+
+            var expected = Path.Combine(target, "RemoteControl.Core.dll");
+            var deadline = DateTime.UtcNow.AddSeconds(40);
+            while (!File.Exists(expected) && DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(200);
+            }
+
+            Assert(File.Exists(expected), "применяющий процесс не скопировал файлы в каталог программы");
+            Assert(new FileInfo(expected).Length == 1024, "размер применённого файла не совпал");
+            return true;
+        }
+        finally
+        {
+            Core.Util.RcPaths.OverrideServerRoot(null);
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch
+            {
+                // применяющий процесс ещё держит файлы — мусор во временном каталоге
+            }
+        }
+    }
+
+    /// <summary>
+    /// Отключение старого протокола не должно отключать установку обновления и самотест: их
+    /// запускает не человек, а сборка и применяющий процесс. Именно эта ошибка не давала
+    /// обновлению из клиента встать: запущенный установщик печатал меню и выходил с кодом 2.
+    /// </summary>
+    private static bool TestLegacyGateKeepsInstallerModes()
+    {
+        Assert(!Program.IsLegacyMode("apply-update"), "применение обновления отключено вместе со старым протоколом");
+        Assert(!Program.IsLegacyMode("make-package"), "упаковка пакета отключена вместе со старым протоколом");
+        Assert(!Program.IsLegacyMode("selftest"), "самотест отключён вместе со старым протоколом");
+        Assert(Program.IsLegacyMode("console"), "консольный режим старого протокола включён");
+        Assert(Program.IsLegacyMode("service"), "служба старого протокола включена");
+        return true;
     }
 
     /// <summary>

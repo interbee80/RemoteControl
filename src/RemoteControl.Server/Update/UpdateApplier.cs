@@ -208,6 +208,16 @@ public static class UpdateApplier
             {
                 if (process.HasExited)
                 {
+                    // Код 0 — работа уже сделана. Так бывает в портативном режиме, когда
+                    // службы на этот каталог нет: ждать остановки нечего, файлы заменены,
+                    // и процесс успевает завершиться раньше, чем мы это проверим.
+                    if (process.ExitCode == 0)
+                    {
+                        Log.Info($"Обновление до {manifest.Version} применено: применяющий процесс " +
+                                 "завершился с кодом 0.", nameof(UpdateApplier));
+                        return true;
+                    }
+
                     error = $"Применяющий процесс завершился сразу после запуска (код {process.ExitCode}). " +
                             $"Журнал: {Path.Combine(RcPaths.ServerLogDirectory, "update.log")}";
                     Log.Error(error, nameof(UpdateApplier));

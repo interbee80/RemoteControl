@@ -116,13 +116,27 @@ internal static class Program
         return index >= 0 && args.Length > index + 1 ? args[index + 1] : null;
     }
 
+    /// <summary>
+    /// Входы старого протокола: служба, консоль, агент, меню и установка v1. Всё остальное
+    /// (<c>--selftest</c>, <c>--make-package</c>, <c>--apply-update</c>) — механизмы нового
+    /// сервиса, и отключать их вместе со старым обменом нельзя.
+    /// </summary>
+    internal static bool IsLegacyMode(string mode) => mode is
+        "service" or "console" or "run" or "agent" or "menu" or
+        "install" or "uninstall" or "status" or "start" or "stop" or "discover" or
+        "new-key" or "keys" or "remove-key" or "set-password" or
+        "exclusions" or "remove-exclusions" or "internal-start" or "internal-remove-service";
+
     private static int Run(string[] args)
     {
-        // Самотест проверяет подсистемы напрямую, службу не поднимает — его не блокируем.
-        var isSelfTest = args.Any(argument =>
-            string.Equals(argument, "--selftest", StringComparison.OrdinalIgnoreCase));
+        var options = CommandLine.Parse(args);
 
-        if (!LegacyProtocolEnabled && !isSelfTest)
+        // Старый протокол отключён: его входы (служба, консоль, агент, меню установки)
+        // не запускаются. Режимы, которыми пользуется новый сервис, остаются: их вызывает
+        // не человек, а сборка (--make-package), самотест и применяющий процесс обновления
+        // (--apply-update). Раньше запрет стоял на всём сразу, и обновление сервера из
+        // клиента не могло примениться: запущенный установщик печатал это меню и выходил.
+        if (!LegacyProtocolEnabled && IsLegacyMode(options.Mode))
         {
             var message = "RemoteControl Server" + Environment.NewLine +
                           "  Проверка в консоли:  --screen [--port 7451] [--password «пароль»]" + Environment.NewLine +
@@ -133,8 +147,6 @@ internal static class Program
             Console.Error.WriteLine(message);
             return 2;
         }
-
-        var options = CommandLine.Parse(args);
 
         // Портируемый режим: каталог данных можно вынести из %ProgramData%
         // (используется для отладки и установки без прав на системный каталог).

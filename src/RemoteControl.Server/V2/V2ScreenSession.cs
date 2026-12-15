@@ -48,6 +48,12 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Координатор обновления — общий на сервер, сеанс только говорит от своего имени.</summary>
     private readonly UpdateCoordinator? _updates;
 
+    /// <summary>Чем ставить принятый пакет; <c>null</c> — режим без установки (просмотр экрана).</summary>
+    private readonly IServerUpdateInstaller? _installer;
+
+    /// <summary>Останавливает сервер после запуска установки: процесс обязан завершиться сам.</summary>
+    private readonly Action? _stopAfterUpdate;
+
     /// <summary>Как сеанс называется в координаторе обновления.</summary>
     private readonly string _ownerId;
 
@@ -62,6 +68,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
 
     public V2ScreenSession(Stream stream, SessionTokenRegistry tokens, string passwordHash, string address,
         VideoEncoderSettings? settings = null, int frameRate = 15, UpdateCoordinator? updates = null,
+        IServerUpdateInstaller? installer = null, Action? stopAfterUpdate = null,
         CancellationToken serverToken = default)
     {
         _protocol = new CommandProtocol();
@@ -71,6 +78,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _defaultSettings = settings ?? new VideoEncoderSettings { KeyFrameIntervalMs = 2000 };
         _defaultFrameRate = frameRate;
         _updates = updates;
+        _installer = installer;
+        _stopAfterUpdate = stopAfterUpdate;
         _ownerId = address;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
         _protocol.Init(stream, _cts.Token).GetAwaiter().GetResult();
@@ -170,10 +179,23 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Заявка на обновление: сервер решает, брать ли пакет, и отвечает решением.</summary>
     private async Task HandleUpdateOfferAsync(byte[] data)
     {
-        if (_updates is null)
+        // Обновление ставит файлы программы и перезапускает службу, поэтому оно доступно только
+        // вошедшему оператору: иначе любой, кто дотянется до порта, подменил бы сервер своим.
+        if (!_loggedIn)
         {
-            await SendDecisionAsync(UpdateStatus.Denied, 0, "обновление не включено на этом сервере")
-                .ConfigureAwait(false);
+            await SendDecisionAsync(UpdateStatus.Denied, 0,
+                "нужен вход: обновление принимается только от вошедшего оператора").ConfigureAwait(false);
+            return;
+        }
+
+        // Отказ до передачи: незачем гонять сотни килобайт туда, где пакет всё равно
+        // не поставят — приём обновлений выключен или установки за спиной нет.
+        if (_updates is null || _installer is null)
+        {
+            await SendDecisionAsync(UpdateStatus.Denied, 0,
+                _updates is null
+                    ? "обновление не включено на этом сервере"
+                    : "обновление не применяется: сервер запущен без установки (режим просмотра)").ConfigureAwait(false);
             return;
         }
 
@@ -199,7 +221,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Кусок пакета: принимается по порядку, ответ не ждёт.</summary>
     private async Task HandleUpdateChunkAsync(byte[] data)
     {
-        if (_updates is null)
+        if (_updates is null || !_loggedIn)
         {
             return;
         }
@@ -224,7 +246,14 @@ public sealed class V2ScreenSession : IAsyncDisposable
             .ConfigureAwait(false);
     }
 
-    /// <summary>Пакет собран: сервер проверяет его и применяет, клиенту сообщается итог.</summary>
+    /// <summary>
+    /// Пакет собран целиком: проверяем сумму, запускаем установку и сообщаем клиенту итог.
+    /// </summary>
+    /// <remarks>
+    /// После успешного запуска установки сервер обязан завершиться: применяющий процесс
+    /// ждёт именно этого и только потом заменяет файлы программы. Служба поднимет сервер
+    /// заново уже на новой версии.
+    /// </remarks>
     private async Task HandleUpdateCommitAsync(byte[] data)
     {
         if (_updates is null)
@@ -240,18 +269,62 @@ public sealed class V2ScreenSession : IAsyncDisposable
             return;
         }
 
-        var status = _updates.Commit(command.TransferId, out var ticket, out var reason);
-        if (status == UpdateStatus.Applying && ticket is not null)
+        if (!_loggedIn)
         {
-            Log.Info($"[{_address}] обновление принято, применяю {ticket.Version}", nameof(V2ScreenSession));
+            await SendResultAsync(command.TransferId, UpdateStatus.Denied, BuildVersion.Current,
+                "нужен вход: обновление принимается только от вошедшего оператора").ConfigureAwait(false);
+            return;
+        }
+
+        // Commit отвечает «принят» и переводит обновление в состояние «применяется»: пакет
+        // проверен по сумме, и с этого момента его ставят, а не досылают.
+        var status = _updates.Commit(command.TransferId, out var ticket, out var reason);
+        var version = ticket?.Version ?? BuildVersion.Current;
+        var stopAfterReply = false;
+
+        if (status == UpdateStatus.Accepted && ticket is not null)
+        {
+            var installedVersion = string.Empty;
+            var installError = string.Empty;
+            var started = _installer is not null &&
+                          _installer.TryStart(ticket, out installedVersion, out installError);
+
+            if (started)
+            {
+                version = installedVersion;
+                stopAfterReply = true;
+
+                // Клиенту — «применяется»: это правда, установка запущена, сервер перезапустится.
+                status = UpdateStatus.Applying;
+                Log.Info($"[{_address}] обновление {version} принято, установка запущена",
+                    nameof(V2ScreenSession));
+            }
+            else
+            {
+                // Применять не удалось: передачу освобождаем, иначе сервер навсегда остался бы
+                // «занятым» пакетом, который никто не поставит.
+                _updates.Abort(ticket.Id, UpdateStatus.Failed);
+                status = UpdateStatus.Failed;
+                reason = _installer is null
+                    ? "обновление не применяется: сервер запущен без установки (режим просмотра)"
+                    : installError;
+                Log.Error($"[{_address}] обновление {version} не применено: {reason}",
+                    nameof(V2ScreenSession));
+            }
         }
         else
         {
             Log.Warn($"[{_address}] обновление не применено: {status} {reason}", nameof(V2ScreenSession));
         }
 
-        await SendResultAsync(command.TransferId, status, ticket?.Version ?? BuildVersion.Current,
-            reason).ConfigureAwait(false);
+        await SendResultAsync(command.TransferId, status, version, reason).ConfigureAwait(false);
+
+        if (stopAfterReply)
+        {
+            Log.Info($"[{_address}] сервер останавливается для установки {version}",
+                nameof(V2ScreenSession));
+            _stopAfterUpdate?.Invoke();
+        }
     }
 
     private Task SendDecisionAsync(UpdateStatus status, int transferId, string reason)

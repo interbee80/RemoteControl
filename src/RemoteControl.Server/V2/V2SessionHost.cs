@@ -66,7 +66,7 @@ public static class V2SessionHost
         using var certificateOwner = certificate;
         var server = new V2ScreenServer(IPAddress.Any, config.Port, certificate, config.PasswordHash,
             new VideoEncoderSettings { JpegQuality = config.Quality, KeyFrameIntervalMs = 2000 },
-            config.FrameRate);
+            config.FrameRate, new ServerUpdateInstaller());
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, eventArgs) =>
@@ -80,7 +80,8 @@ public static class V2SessionHost
             WatchParent(parentProcessId, cts);
         }
 
-        Log.Info($"Сервер экрана слушает {config.Port}, кадров {config.FrameRate}, JPEG {config.Quality}",
+        Log.Info($"Сервер экрана слушает {config.Port}, кадров {config.FrameRate}, JPEG {config.Quality}; " +
+                 $"обновление из клиента ставится в {AppContext.BaseDirectory}",
             category: "HOST");
 
         try

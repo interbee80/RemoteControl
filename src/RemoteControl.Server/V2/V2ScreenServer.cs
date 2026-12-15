@@ -34,6 +34,7 @@ public sealed class V2ScreenServer
     private readonly CancellationTokenSource _cts = new();
     private readonly VideoEncoderSettings _settings;
     private readonly int _frameRate;
+    private readonly IServerUpdateInstaller? _installer;
 
     /// <summary>Обновление: один координатор на процесс, сеансы говорят от своего имени.</summary>
     private readonly Core.Update.V2.UpdateCoordinator _updates = new(
@@ -49,8 +50,12 @@ public sealed class V2ScreenServer
     /// <param name="passwordHash">Хэш пароля сервера, которым выполняется вход.</param>
     /// <param name="settings">Начальные настройки кодирования.</param>
     /// <param name="frameRate">Начальная частота кадров.</param>
+    /// <param name="installer">
+    /// Чем ставить обновление, принятое от клиента. <c>null</c> — обновление не принимается:
+    /// так запускается консольный просмотр экрана, где установки за спиной нет.
+    /// </param>
     public V2ScreenServer(IPAddress address, int port, X509Certificate2? certificate, string passwordHash,
-        VideoEncoderSettings settings, int frameRate)
+        VideoEncoderSettings settings, int frameRate, IServerUpdateInstaller? installer = null)
     {
         _address = address;
         _port = port;
@@ -58,10 +63,27 @@ public sealed class V2ScreenServer
         _passwordHash = passwordHash;
         _settings = settings;
         _frameRate = frameRate;
+        _installer = installer;
     }
 
     /// <summary>Канал шифруется (сертификат для TLS удалось подготовить).</summary>
     public bool IsSecure => _certificate is not null;
+
+    /// <summary>
+    /// Останавливает приём подключений. Нужен после установки обновления: применяющий процесс
+    /// ждёт завершения этого процесса и только потом заменяет файлы программы.
+    /// </summary>
+    public void Stop()
+    {
+        try
+        {
+            _cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // сервер уже остановлен
+        }
+    }
 
     /// <summary>
     /// Пробует подготовить сертификат для TLS. В ограниченном сеансе хранилище ключей
@@ -230,7 +252,7 @@ public sealed class V2ScreenServer
             }
 
             var session = new V2ScreenSession(stream, _tokens, _passwordHash, address, _settings, _frameRate, _updates,
-                cancellationToken);
+                _installer, Stop, cancellationToken);
             Log.Info($"[{address}] подключение принято " +
                      (_certificate is null ? "(без шифрования)" : $"({ssl!.SslProtocol})"),
                 nameof(V2ScreenServer));
