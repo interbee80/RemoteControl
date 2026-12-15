@@ -480,6 +480,10 @@
         </Setter>
     </Style>
 
+    <!-- Пункт меню: сам пункт, а рядом — раскрывающийся список подпунктов.
+         Popup здесь обязателен: в нём MenuItem показывает подменю. Без него состояние
+         IsSubmenuOpen переключается, но показать список негде — верхнее меню оболочки
+         «не раскрывалось»: заголовки видны, щелчок не даёт ничего. -->
     <Style TargetType="MenuItem">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
@@ -488,19 +492,39 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                            CornerRadius="4" Padding="{TemplateBinding Padding}" Margin="0,1">
-                        <DockPanel>
-                            <TextBlock x:Name="Shortcut" DockPanel.Dock="Right" Margin="18,0,0,0"
-                                       FontSize="10.5" Foreground="{StaticResource TextDimBrush}"
-                                       VerticalAlignment="Center"
-                                       Text="{TemplateBinding InputGestureText}"/>
-                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center"
-                                              RecognizesAccessKey="True"/>
-                        </DockPanel>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                CornerRadius="4" Padding="{TemplateBinding Padding}" Margin="0,1">
+                            <DockPanel>
+                                <TextBlock x:Name="Shortcut" DockPanel.Dock="Right" Margin="18,0,0,0"
+                                           FontSize="10.5" Foreground="{StaticResource TextDimBrush}"
+                                           VerticalAlignment="Center"
+                                           Text="{TemplateBinding InputGestureText}"/>
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True"/>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Имя PART_Popup обязательно: по нему MenuItem находит список подменю. -->
+                        <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom"
+                               IsOpen="{TemplateBinding IsSubmenuOpen}" Focusable="False"
+                               PopupAnimation="Fade">
+                            <Border Background="{StaticResource PanelBrush}"
+                                    BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                                    CornerRadius="6" Padding="4" Margin="0,2,0,0"
+                                    SnapsToDevicePixels="True">
+                                <ScrollViewer MaxHeight="480" SnapsToDevicePixels="True"
+                                              VerticalScrollBarVisibility="Auto">
+                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSubmenuOpen" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
