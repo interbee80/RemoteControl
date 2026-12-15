@@ -68,3 +68,6 @@ ehthumbs.db
 desktop.ini
 $RECYCLE.BIN/
 .DS_Store
+
+# Временные проекты WPF-компиляции (создаются при сборке)
+*_wpftmp.csproj
