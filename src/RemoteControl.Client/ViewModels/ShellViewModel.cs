@@ -32,7 +32,7 @@ public sealed class ShellViewModel : ObservableObject
             parameter => (parameter as SavedConnection ?? SelectedConnection) is not null);
         DeleteCommand = new RelayCommand(parameter => DeleteConnection(parameter as SavedConnection),
             parameter => (parameter as SavedConnection ?? SelectedConnection) is not null);
-        CloseSessionCommand = new RelayCommand(_ => _ = CloseActiveAsync(), _ => ActiveSession is not null);
+        CloseSessionCommand = new RelayCommand(parameter => _ = CloseSessionAsync(parameter as ActiveSession));
 
         foreach (var connection in _book.Load())
         {
@@ -126,22 +126,12 @@ public sealed class ShellViewModel : ObservableObject
             target = edited;
         }
 
-        // Одно подключение — одна вкладка: повторное нажатие переключает на открытую.
-        var existing = Sessions.FirstOrDefault(session =>
-            string.Equals(session.Host, target.Host, StringComparison.OrdinalIgnoreCase) &&
-            session.Port == target.Port);
-        if (existing is not null)
-        {
-            ActiveSession = existing;
-            Status = $"Подключение «{existing.Title}» уже открыто.";
-            return;
-        }
 
         _isConnecting = true;
         UpdateCommands();
         Status = $"Подключение к {target.Address}…";
 
-        var session = new ActiveSession(target.Host, target.Port, target.Caption);
+        var session = new ActiveSession(target.Host, target.Port, NextTitle(target.Caption));
         Sessions.Add(session);
         ActiveSession = session;
 
@@ -229,18 +219,30 @@ public sealed class ShellViewModel : ObservableObject
         Status = $"Удалено из списка: {target.Caption}";
     }
 
-    /// <summary>Закрывает текущее подключение.</summary>
-    public async Task CloseActiveAsync()
+    /// <summary>Закрывает вкладку сессии (или текущую, если вкладка не указана).</summary>
+    public async Task CloseSessionAsync(ActiveSession? session)
     {
-        var session = ActiveSession;
+        session ??= ActiveSession;
         if (session is null)
         {
             return;
         }
 
+        var index = Sessions.IndexOf(session);
+
         await session.DisposeAsync();
         Sessions.Remove(session);
-        ActiveSession = Sessions.LastOrDefault();
+
+        // Выбираем соседнюю вкладку: следующую по списку или предыдущую, если закрыли последнюю.
+        if (Sessions.Count > 0)
+        {
+            ActiveSession = Sessions[Math.Min(index, Sessions.Count - 1)];
+        }
+        else
+        {
+            ActiveSession = null;
+        }
+
         Status = $"Закрыто: {session.Title}";
     }
 
@@ -255,6 +257,24 @@ public sealed class ShellViewModel : ObservableObject
         Sessions.Clear();
         ActiveSession = null;
         Log.Info("Оболочка клиента завершена.", nameof(ShellViewModel));
+    }
+
+    /// <summary>Заголовок, которого ещё нет среди открытых вкладок одной конфигурации.</summary>
+    private string NextTitle(string caption)
+    {
+        if (Sessions.All(session => !string.Equals(session.Title, caption, StringComparison.Ordinal)))
+        {
+            return caption;
+        }
+
+        for (var number = 2; ; number++)
+        {
+            var candidate = $"{caption} ({number})";
+            if (Sessions.All(session => !string.Equals(session.Title, candidate, StringComparison.Ordinal)))
+            {
+                return candidate;
+            }
+        }
     }
 
     private void SaveBook() => _book.Save(Connections);
