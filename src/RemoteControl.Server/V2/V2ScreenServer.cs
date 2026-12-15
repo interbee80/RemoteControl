@@ -85,7 +85,7 @@ public sealed class V2ScreenServer
     /// <summary>Запускает сервер просмотра и ждёт Ctrl+C.</summary>
     public static int Run(string[] args)
     {
-        var port = ReadInt(args, "--port", 7443, 1, 65535);
+        var port = ReadInt(args, "--port", 7451, 1, 65535);
         var frameRate = ReadInt(args, "--fps", 15, 1, 60);
         var quality = ReadInt(args, "--quality", 70, 10, 95);
         var password = ReadValue(args, "--password");

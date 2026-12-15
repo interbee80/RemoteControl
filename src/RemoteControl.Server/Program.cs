@@ -18,13 +18,20 @@ internal static class Program
     {
         try
         {
-            // Режим просмотра на новом протоколе: отдельный вход, потому что он не имеет
-            // отношения к службе, агенту и старому протоколу.
-            if (V2.V2ScreenServer.IsRequested(args))
+            // По умолчанию сервер поднимает новый протокол. Прежний режим (служба, агент,
+            // меню установки) остаётся по флагу --classic и для запуска службой: служба,
+            // поставленная инсталлером, стартует без аргументов и без консоли, а новый
+            // протокол пока не умеет работать под диспетчером служб.
+            var classic = args.Any(argument =>
+                              string.Equals(argument, "--classic", StringComparison.OrdinalIgnoreCase)) ||
+                          !Environment.UserInteractive;
+
+            if (!classic)
             {
                 return V2.V2ScreenServer.Run(args);
             }
 
+            Log.Info("Сервер запущен в прежнем режиме (--classic): старый протокол.", category: "SERVER");
             return Run(args);
         }
         catch (Exception ex)
