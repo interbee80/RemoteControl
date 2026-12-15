@@ -10,7 +10,7 @@ using RemoteControl.Core.Video.V2;
 namespace RemoteControl.Server.V2;
 
 /// <summary>
-/// Режим «только просмотр» на протоколе v2: слушает порт, принимает клиента, выполняет вход
+/// Сервер: слушает порт, принимает клиента, выполняет вход
 /// по паролю сервера и передаёт ему экран этой машины.
 /// </summary>
 /// <remarks>
@@ -19,7 +19,7 @@ namespace RemoteControl.Server.V2;
 /// команды сеанса не обслуживаются: цель режима — посмотреть, как протокол работает на живом
 /// экране.
 /// <para>
-/// Запуск из консоли: <c>RemoteControl.Server.exe --v2-screen --password «пароль» [--port 7443]</c>.
+/// Запуск из консоли: <c>RemoteControl.Server.exe --screen --password «пароль» [--port 7451]</c>.
 /// Сертификат создаётся самоподписанный в памяти: клиент проверяет вход по паролю, а не
 /// сертификат: клиент проверяет вход по паролю, а не сертификат.
 /// </para>
@@ -65,7 +65,7 @@ public sealed class V2ScreenServer
 
     /// <summary>
     /// Пробует подготовить сертификат для TLS. В ограниченном сеансе хранилище ключей
-    /// недоступно (SChannel не умеет работать с эфемерными ключами), и тогда режим просмотра
+    /// недоступно (SChannel не умеет работать с эфемерными ключами), и тогда сервер
     /// работает по открытому каналу — с предупреждением в журнале и консоли.
     /// </summary>
     public static X509Certificate2? TryCreateCertificate(out string? error)
@@ -98,7 +98,7 @@ public sealed class V2ScreenServer
 
     /// <summary>Запрошен ли режим просмотра в командной строке.</summary>
     public static bool IsRequested(string[] args)
-        => args.Any(argument => string.Equals(argument, "--v2-screen", StringComparison.OrdinalIgnoreCase));
+        => args.Any(argument => string.Equals(argument, "--screen", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Запускает сервер просмотра и ждёт Ctrl+C.</summary>
     public static int Run(string[] args)
@@ -127,8 +127,8 @@ public sealed class V2ScreenServer
         var server = new V2ScreenServer(IPAddress.Any, port, certificate, PasswordHasher.Hash(password),
             new VideoEncoderSettings { JpegQuality = quality, KeyFrameIntervalMs = 2000 }, frameRate);
 
-        Console.WriteLine($"Режим просмотра v2: порт {port}, частота {frameRate} кадров/с, JPEG {quality}.");
-        Console.WriteLine($"Клиент: RemoteControl.Client.exe --v2-view 127.0.0.1 {port} «пароль»");
+        Console.WriteLine($"Сервер просмотра: порт {port}, частота {frameRate} кадров/с, JPEG {quality}.");
+        Console.WriteLine($"Клиент: RemoteControl.Client.exe --view 127.0.0.1 {port} «пароль»");
         Console.WriteLine("Ctrl+C — остановить.");
 
         using var quit = new CancellationTokenSource();
@@ -164,7 +164,7 @@ public sealed class V2ScreenServer
 
         _listener = new TcpListener(_address, _port);
         _listener.Start(32);
-        Log.Info($"Слушаю {_address}:{_port} (режим просмотра v2, " +
+        Log.Info($"Слушаю {_address}:{_port} (TLS: " +
                  (_certificate is null ? "канал без шифрования" : "TLS") + ")", nameof(V2ScreenServer));
 
         try

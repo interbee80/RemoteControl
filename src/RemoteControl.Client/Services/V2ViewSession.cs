@@ -150,12 +150,12 @@ public sealed class V2ViewSession : IAsyncDisposable
     private static string Describe(Exception exception, string host, int port) => exception switch
     {
         SocketException socket => $"на {host}:{port} никто не слушает ({socket.SocketErrorCode}). " +
-                                  "Для просмотра нужен сервер нового протокола: RemoteControl.Server.exe " +
-                                  "--v2-screen --port " + port,
+                                  "Для подключения нужен запущенный сервер: RemoteControl.Server.exe " +
+                                  "--screen --port " + port,
 
         TimeoutException => $"соединение с {host}:{port} открыто, но сервер не ответил на вход. " +
                             "Похоже, на этом порту сервер старого протокола: он не понимает вход нового " +
-                            "протокола. Нужен RemoteControl.Server.exe --v2-screen",
+                            "сервера. Нужен RemoteControl.Server.exe --screen",
 
         AuthenticationException or CryptographicException =>
             $"не удалось договориться о шифровании с {host}:{port}: {exception.Message}",

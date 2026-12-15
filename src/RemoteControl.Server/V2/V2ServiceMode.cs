@@ -20,16 +20,16 @@ namespace RemoteControl.Server.V2;
 public static class V2ServiceMode
 {
     /// <summary>Имя службы нового протокола.</summary>
-    public const string ServiceName = "RemoteControlV2";
+    public const string ServiceName = "RemoteControl";
 
     /// <summary>Аргумент, с которым служба запускает сама себя под диспетчером.</summary>
-    public const string ServiceArgument = "--v2-service";
+    public const string ServiceArgument = "--service";
 
     /// <summary>Установить службу и запустить её?</summary>
-    public static bool IsInstallRequested(string[] args) => Has(args, "--v2-install");
+    public static bool IsInstallRequested(string[] args) => Has(args, "--install");
 
     /// <summary>Удалить службу?</summary>
-    public static bool IsUninstallRequested(string[] args) => Has(args, "--v2-uninstall");
+    public static bool IsUninstallRequested(string[] args) => Has(args, "--uninstall");
 
     /// <summary>Запущены как служба?</summary>
     public static bool IsServiceRequested(string[] args) => Has(args, ServiceArgument);
@@ -109,7 +109,7 @@ public static class V2ServiceMode
         if (!started)
         {
             Console.Error.WriteLine(
-                $"{ServiceName}: служба не запущена диспетчером. Для проверки в консоли: --v2-screen.");
+                $"{ServiceName}: служба не запущена диспетчером. Для проверки в консоли: --screen.");
             return 2;
         }
 

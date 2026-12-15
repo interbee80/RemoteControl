@@ -110,10 +110,10 @@ internal static class Program
 
         if (!LegacyProtocolEnabled && !isSelfTest)
         {
-            var message = "Старый протокол (v1) отключён, сервер работает только на новом." + Environment.NewLine +
-                          "  Проверка в консоли:  --v2-screen [--port 7451] [--password «пароль»]" + Environment.NewLine +
-                          "  Установить службу:   --v2-install  (права администратора)" + Environment.NewLine +
-                          "  Удалить службу:      --v2-uninstall";
+            var message = "RemoteControl Server" + Environment.NewLine +
+                          "  Проверка в консоли:  --screen [--port 7451] [--password «пароль»]" + Environment.NewLine +
+                          "  Установить службу:   --install  (права администратора)" + Environment.NewLine +
+                          "  Удалить службу:      --uninstall";
             Log.Warn(message, category: "SERVER");
             Console.Error.WriteLine(message);
             return 2;

@@ -13,7 +13,7 @@ namespace RemoteControl.Client.View;
 
 /// <summary>
 /// Окно быстрого просмотра: адрес, порт и пароль в строке сверху, ниже — экран удалённой
-/// машины. Открывается флагом <c>--v2-view «адрес» «порт» «пароль»</c>.
+/// машины. Открывается флагом <c>--view «адрес» «порт» «пароль»</c>.
 /// </summary>
 /// <remarks>
 /// Это тот же сеанс, что и во вкладках оболочки, но без списка подключений: удобно, когда
@@ -83,7 +83,7 @@ public partial class V2ViewWindow : Window
         password = string.Empty;
 
         var index = Array.FindIndex(args, argument =>
-            string.Equals(argument, "--v2-view", StringComparison.OrdinalIgnoreCase));
+            string.Equals(argument, "--view", StringComparison.OrdinalIgnoreCase));
         if (index < 0 || args.Length <= index + 2)
         {
             return false;
