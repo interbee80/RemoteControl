@@ -17,7 +17,7 @@ public sealed class MouseButtonCommand : BaseCommandData
     {
     }
 
-    public MouseButtonCommand(ushort x, ushort y, MouseButtonKind button, MouseButtonState state)
+    public MouseButtonCommand(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
     {
         X = x;
         Y = y;
@@ -35,7 +35,7 @@ public sealed class MouseButtonCommand : BaseCommandData
     public MouseButtonKind Button { get; set; }
 
     /// <summary>Нажата или отпущена.</summary>
-    public MouseButtonState State { get; set; }
+    public MouseButtonAction State { get; set; }
 
     public override CommandType CommandType => CommandType.MouseButton;
 

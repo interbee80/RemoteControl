@@ -1,3 +1,4 @@
+using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Mvvm;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -84,6 +85,29 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         IsConnected = true;
         Status = "Ожидание кадров…";
         Log.Info($"Подключено к {Host}:{Port}", nameof(ActiveSession));
+    }
+
+    /// <summary>Отправляет нажатие или отпускание кнопки мыши по долям 0..65535.</summary>
+    public void SendMouseButton(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
+        => Send(protocol => protocol.SendMouseButtonAsync(x, y, button, state));
+
+    /// <summary>Отправляет прокрутку колеса в точке по долям 0..65535.</summary>
+    public void SendMouseWheel(ushort x, ushort y, int delta)
+        => Send(protocol => protocol.SendMouseWheelAsync(x, y, delta));
+
+    private void Send(Func<V2ViewSession, Task> action)
+    {
+        var session = _session;
+        if (session is null)
+        {
+            return;
+        }
+
+        // Отправка идёт в фоне: короткий сбой связи не должен подвешивать интерфейс.
+        _ = action(session).ContinueWith(
+            task => Log.Warn($"Ввод не отправлен: {task.Exception?.GetBaseException().Message}",
+                nameof(ActiveSession)),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
     }
 
     private void OnScreenChanged(VideoScreenInfoCommand screen)

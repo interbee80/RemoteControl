@@ -28,7 +28,9 @@
 
         <!-- Экран -->
         <Border Style="{StaticResource ScreenHost}">
-            <Image x:Name="ScreenImage" Style="{StaticResource ScreenImage}"/>
+            <Image x:Name="ScreenImage" Style="{StaticResource ScreenImage}"
+                   MouseDown="OnScreenMouseDown" MouseUp="OnScreenMouseUp"
+                   MouseWheel="OnScreenMouseWheel"/>
         </Border>
     </DockPanel>
 </Window>

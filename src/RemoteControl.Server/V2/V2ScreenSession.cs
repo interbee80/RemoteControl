@@ -130,7 +130,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         }
 
         var button = (MouseButtonKind)buttonValue;
-        var down = (MouseButtonState)stateValue == MouseButtonState.Down;
+        var down = (MouseButtonAction)stateValue == MouseButtonAction.Down;
         var records = new List<InputRecord>
         {
             InputRecord.MouseButton(ToInjectorButton(button), down, x, y, Environment.TickCount),

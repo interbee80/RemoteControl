@@ -1,6 +1,8 @@
+using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Client.Services;
 using RemoteControl.Client.Extension;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -154,6 +156,42 @@ public partial class V2ViewWindow : Window
         {
             _connecting = false;
         }
+    }
+
+    private void OnScreenMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ScreenPointer.ToMouseButtonKind(e.ChangedButton) is not { } button ||
+            !ScreenPointer.TryMap(ScreenImage, e.GetPosition(ScreenImage), out var x, out var y))
+        {
+            return;
+        }
+
+        _session?.SendMouseButtonAsync(x, y, button, MouseButtonAction.Down);
+        ScreenImage.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnScreenMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (ScreenPointer.ToMouseButtonKind(e.ChangedButton) is not { } button ||
+            !ScreenPointer.TryMap(ScreenImage, e.GetPosition(ScreenImage), out var x, out var y))
+        {
+            return;
+        }
+
+        _session?.SendMouseButtonAsync(x, y, button, MouseButtonAction.Up);
+        ScreenImage.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    private void OnScreenMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (ScreenPointer.TryMap(ScreenImage, e.GetPosition(ScreenImage), out var x, out var y))
+        {
+            _session?.SendMouseWheelAsync(x, y, e.Delta);
+        }
+
+        e.Handled = true;
     }
 
     private void OnScreenChanged(VideoScreenInfoCommand screen)

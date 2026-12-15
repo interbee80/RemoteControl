@@ -158,6 +158,17 @@ public sealed class V2ViewSession : IAsyncDisposable
     public Task RequestKeyframeAsync(CancellationToken cancellationToken)
         => _video.Send(new VideoKeyframeRequestCommand(), cancellationToken);
 
+    /// <summary>
+    /// Отправляет нажатие или отпускание кнопки мыши. Координаты — доли 0..65535 по области
+    /// экрана: сервер сам переводит их в точку виртуального стола.
+    /// </summary>
+    public Task SendMouseButtonAsync(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
+        => _control.Send(new MouseButtonCommand(x, y, button, state), _cts.Token);
+
+    /// <summary>Отправляет прокрутку колеса в точке (координаты — те же доли).</summary>
+    public Task SendMouseWheelAsync(ushort x, ushort y, int delta)
+        => _control.Send(new MouseWheelCommand(x, y, delta), _cts.Token);
+
     private void OnVideoCommand(CommandType type, byte[] data)
     {
         switch (type)

@@ -87,7 +87,9 @@
                                 <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}"/>
                             </Border>
                             <Border Style="{StaticResource ScreenHost}">
-                                <Image Source="{Binding Image}" Style="{StaticResource ScreenImage}"/>
+                                <Image Source="{Binding Image}" Style="{StaticResource ScreenImage}"
+                                       MouseDown="OnScreenMouseDown" MouseUp="OnScreenMouseUp"
+                                       MouseWheel="OnScreenMouseWheel"/>
                             </Border>
                         </DockPanel>
                     </DataTemplate>

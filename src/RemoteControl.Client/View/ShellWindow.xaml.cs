@@ -1,3 +1,5 @@
+using RemoteControl.Core.Protocol.V2.Enums;
+using System.Windows.Controls;
 using RemoteControl.Client.Models;
 using RemoteControl.Client.Services;
 using RemoteControl.Client.ViewModels;
@@ -34,6 +36,57 @@ public partial class ShellWindow : Window
         DataContext = _viewModel;
 
         Closed += async (_, _) => await _viewModel.ShutdownAsync();
+    }
+
+    private void OnScreenMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Image image || image.DataContext is not ActiveSession session)
+        {
+            return;
+        }
+
+        if (ScreenPointer.ToMouseButtonKind(e.ChangedButton) is not { } button ||
+            !ScreenPointer.TryMap(image, e.GetPosition(image), out var x, out var y))
+        {
+            return;
+        }
+
+        session.SendMouseButton(x, y, button, MouseButtonAction.Down);
+        image.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnScreenMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Image image || image.DataContext is not ActiveSession session)
+        {
+            return;
+        }
+
+        if (ScreenPointer.ToMouseButtonKind(e.ChangedButton) is not { } button ||
+            !ScreenPointer.TryMap(image, e.GetPosition(image), out var x, out var y))
+        {
+            return;
+        }
+
+        session.SendMouseButton(x, y, button, MouseButtonAction.Up);
+        image.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    private void OnScreenMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is not Image image || image.DataContext is not ActiveSession session)
+        {
+            return;
+        }
+
+        if (ScreenPointer.TryMap(image, e.GetPosition(image), out var x, out var y))
+        {
+            session.SendMouseWheel(x, y, e.Delta);
+        }
+
+        e.Handled = true;
     }
 
     private void OnConnectionDoubleClick(object sender, MouseButtonEventArgs e)
