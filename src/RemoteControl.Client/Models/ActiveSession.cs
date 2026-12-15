@@ -42,7 +42,11 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         Title = title;
 
         _keyboard.KeySent += command => Send(protocol => protocol.SendKeyAsync(command));
-        _keyboard.StateChanged += enabled => KeyboardCaptured = enabled;
+        _keyboard.StateChanged += enabled =>
+        {
+            KeyboardCaptured = enabled;
+            CaptureChanged?.Invoke(enabled);
+        };
         _keyboard.SecureAttentionRequested += () =>
         {
             Send(protocol => protocol.SendSecureAttentionAsync());
@@ -80,6 +84,9 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         get => _image;
         private set => SetProperty(ref _image, value);
     }
+
+    /// <summary>Захват ввода включён или выключен — по нему окно запирает курсор.</summary>
+    public event Action<bool>? CaptureChanged;
 
     /// <summary>Клавиатура перехвачена этим сеансом: клавиши уходят на сервер.</summary>
     public bool KeyboardCaptured

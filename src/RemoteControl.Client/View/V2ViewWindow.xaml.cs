@@ -70,6 +70,7 @@ public partial class V2ViewWindow : Window
         {
             _timer.Stop();
             _keyboard.Dispose();
+            MouseClip.Release();
             await ShutdownSessionAsync();
         };
     }
@@ -167,7 +168,10 @@ public partial class V2ViewWindow : Window
         => _keyboard.Enable();
 
     private void OnScreenLostFocus(object sender, KeyboardFocusChangedEventArgs e)
-        => _keyboard.Disable();
+    {
+        _keyboard.Disable();
+        MouseClip.Release();
+    }
 
     private void OnScreenMouseMove(object sender, MouseEventArgs e)
     {
@@ -188,6 +192,10 @@ public partial class V2ViewWindow : Window
         ScreenImage.CaptureMouse();
         ScreenImage.Focus();
         _keyboard.Enable();
+        if (_keyboard.IsEnabled)
+        {
+            MouseClip.Clip(ScreenImage);
+        }
         e.Handled = true;
     }
 

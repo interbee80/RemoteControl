@@ -22,6 +22,9 @@ public partial class ShellWindow : Window
 {
     private readonly ShellViewModel _viewModel;
 
+    /// <summary>Сеансы, за снятием захвата которых окно уже следит.</summary>
+    private readonly HashSet<ActiveSession> _captureWatched = [];
+
     public ShellWindow()
     {
         InitializeComponent();
@@ -35,7 +38,13 @@ public partial class ShellWindow : Window
 
         DataContext = _viewModel;
 
-        Closed += async (_, _) => await _viewModel.ShutdownAsync();
+        // Смена вкладки, уход окна в фон и закрытие — курсор освобождается вместе с захватом.
+        Deactivated += (_, _) => MouseClip.Release();
+        Closed += async (_, _) =>
+        {
+            MouseClip.Release();
+            await _viewModel.ShutdownAsync();
+        };
     }
 
     /// <summary>Фокус пришёл на область экрана — включаем перехват клавиатуры.</summary>
@@ -53,6 +62,7 @@ public partial class ShellWindow : Window
         if (sender is Image { DataContext: ActiveSession session })
         {
             session.ReleaseKeyboard();
+            MouseClip.Release();
         }
     }
 
@@ -88,6 +98,26 @@ public partial class ShellWindow : Window
         // причине не встанет, клавиши всё равно должны уйти на сервер.
         image.Focus();
         session.CaptureKeyboard();
+
+        // Пока ввод у этого сеанса, курсор не выходит за картинку: иначе он теряется на
+        // локальных окнах, и «перетаскивание» на удалённой машине обрывается.
+        if (session.KeyboardCaptured)
+        {
+            MouseClip.Clip(image);
+        }
+
+        // Выход по Ctrl+Alt+Shift+Q снимает захват у сеанса, а курсор отпускает окно: следим
+        // один раз на сеанс, чтобы после выхода указатель снова был свободен сразу.
+        if (_captureWatched.Add(session))
+        {
+            session.CaptureChanged += captured =>
+            {
+                if (!captured)
+                {
+                    MouseClip.Release();
+                }
+            };
+        }
         e.Handled = true;
     }
 
