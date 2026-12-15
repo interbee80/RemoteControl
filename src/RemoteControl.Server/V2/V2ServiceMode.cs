@@ -1,8 +1,5 @@
-using System.Net;
-using System.Security.Cryptography.X509Certificates;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Util;
-using RemoteControl.Core.Video.V2;
 using RemoteControl.Server.Service;
 
 namespace RemoteControl.Server.V2;
@@ -35,7 +32,7 @@ public static class V2ServiceMode
     /// <summary>Запущены как служба?</summary>
     public static bool IsServiceRequested(string[] args) => Has(args, ServiceArgument);
 
-    /// <summary>Работа службы: поднимает сервер и держит его до остановки.</summary>
+    /// <summary>Работа службы: держит сервер экрана запущенным в интерактивном сеансе.</summary>
     public static int Run()
     {
         // Службе нужен свой журнал: без него отладка невозможна — консоли у неё нет.
@@ -61,16 +58,10 @@ public static class V2ServiceMode
                 nameof(V2ServiceMode));
         }
 
-        var started = RcWindowsService.TryRunAsService(ServiceName, cancellationToken =>
-        {
-            Log.Info($"Служба слушает {config.Port}, кадров {config.FrameRate}, JPEG {config.Quality}",
-                nameof(V2ServiceMode));
-            var server = new V2ScreenServer(IPAddress.Any, config.Port, TryCertificate(config),
-                config.PasswordHash,
-                new VideoEncoderSettings { JpegQuality = config.Quality, KeyFrameIntervalMs = 2000 },
-                config.FrameRate);
-            return server.RunAsync(cancellationToken);
-        }, (_, _) => { });
+        Log.Info($"Служба {ServiceName}: порт {config.Port}, кадров {config.FrameRate}, JPEG {config.Quality}",
+            nameof(V2ServiceMode));
+
+        var started = RcWindowsService.TryRunAsService(ServiceName, RunServiceAsync, (_, _) => { });
 
         if (!started)
         {
@@ -82,17 +73,27 @@ public static class V2ServiceMode
         return 0;
     }
 
-    /// <summary>Сертификат для TLS или <c>null</c>, если его нельзя подготовить.</summary>
-    private static X509Certificate2? TryCertificate(V2ServiceConfig config)
+    /// <summary>
+    /// Работа службы: держать сервер экрана запущенным в интерактивном сеансе.
+    /// </summary>
+    /// <remarks>
+    /// Порт слушает не служба, а процесс в сеансе пользователя (<see cref="V2SessionHost"/>):
+    /// из сеанса 0 захват экрана отвечает «отказано в доступе» (BitBlt, код 5) и клиент
+    /// навсегда остаётся на «Ожидание кадров…».
+    /// </remarks>
+    private static async Task RunServiceAsync(CancellationToken cancellationToken)
     {
-        _ = config;
-        var certificate = V2ScreenServer.TryCreateCertificate(out var error);
-        if (certificate is null)
+        await using var supervisor = new V2SessionSupervisor();
+        Log.Info($"Служба {ServiceName}: сервер экрана работает в интерактивном сеансе.",
+            nameof(V2ServiceMode));
+        try
         {
-            Log.Warn($"Служба без шифрования: {error}", nameof(V2ServiceMode));
+            await supervisor.RunAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        return certificate;
+        finally
+        {
+            Log.Info($"Служба {ServiceName} остановлена.", nameof(V2ServiceMode));
+        }
     }
 
     /// <summary>

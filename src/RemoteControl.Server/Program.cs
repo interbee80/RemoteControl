@@ -40,6 +40,14 @@ internal static class Program
                 return V2.V2ServiceMode.Run();
             }
 
+            // Сервер экрана в интерактивном сеансе: эту копию запускает служба, вручную она
+            // не нужна (для проверки в консоли есть --screen).
+            if (V2.V2SessionHost.IsRequested(args))
+            {
+                var hostOptions = CommandLine.Parse(args);
+                return V2.V2SessionHost.Run(hostOptions.ParentProcessId, hostOptions.SessionId);
+            }
+
             // Пакет обновления собирается тем же кодом, что применяет его на сервере:
             // так формат не разъедется между сборкой и установкой.
             if (args.Any(argument =>
@@ -845,6 +853,9 @@ internal sealed class CommandLine
                     break;
                 case "--session":
                     result.SessionId = ParseInt(Next(args, ref i), -1);
+                    break;
+                case "--session-host":
+                    result.Mode = "session-host";
                     break;
                 case "--parent":
                     result.ParentProcessId = ParseInt(Next(args, ref i), 0);

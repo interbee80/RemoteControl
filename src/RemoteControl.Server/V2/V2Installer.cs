@@ -100,6 +100,7 @@ public static class V2Installer
         Console.WriteLine($"Установлено в: {InstallRoot}");
         Console.WriteLine($"Служба:        {V2ServiceMode.ServiceName}");
         Console.WriteLine($"Порт:          {config.Port}");
+        Console.WriteLine("Захват экрана: сеанс вошедшего пользователя (пока никто не вошёл, порт не слушается)");
         Console.WriteLine($"Настройки:     {V2ServiceConfig.FilePath}");
 
         if (password is not null)

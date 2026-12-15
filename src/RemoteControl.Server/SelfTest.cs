@@ -66,6 +66,7 @@ public static class SelfTest
             ("Видео v2 по сокету: кадры, тайлы и сборка картинки", TestVideoStreaming),
             ("Обновление v2: заявка, куски и защита от двух клиентов", TestUpdateCoordinator),
             ("Просмотр экрана v2: сквозной путь с живым захватом", TestV2ScreenStream),
+            ("Сервер экрана в сеансе: служба и процесс договариваются аргументами", TestSessionHostArguments),
         };
 
         foreach (var (name, body) in checks)
@@ -2321,6 +2322,27 @@ public static class SelfTest
             await cts.CancelAsync();
             await Task.WhenAny(serverTask, Task.Delay(3000));
         }
+    }
+
+    /// <summary>
+    /// Служба и сервер экрана договариваются только аргументами командной строки. Если строка
+    /// сборки и разбор разойдутся, служба запустит процесс, который не поймёт, что он в сеансе,
+    /// и клиент снова останется без кадров — проверяем именно стык.
+    /// </summary>
+    private static bool TestSessionHostArguments()
+    {
+        var arguments = V2.V2SessionSupervisor.BuildHostArguments(parentProcessId: 4242, sessionId: 3);
+        var parts = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        // Пробелов внутри значений нет: путь и пароли в аргументы не попадают.
+        Assert(parts.Length == 5, $"в аргументах сервера экрана лишние части: «{arguments}»");
+        Assert(V2.V2SessionHost.IsRequested(parts), "режим сервера экрана не распознан по аргументам");
+
+        var options = CommandLine.Parse(parts);
+        Assert(options.Mode == "session-host", $"режим разобран как «{options.Mode}»");
+        Assert(options.ParentProcessId == 4242, $"идентификатор службы разобран как {options.ParentProcessId}");
+        Assert(options.SessionId == 3, $"номер сеанса разобран как {options.SessionId}");
+        return true;
     }
 
     private static async Task<CommandProtocol> OpenViewConnectionAsync(int port, CancellationToken cancellationToken)

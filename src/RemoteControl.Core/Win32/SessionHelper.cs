@@ -20,7 +20,7 @@ public sealed record SessionEntry(
 
 /// <summary>
 /// Работа с сеансами Windows. Служба работает в сеансе 0 и не видит рабочий стол
-/// пользователя, поэтому весь захват и ввод выполняет агент, запущенный внутрь
+/// пользователя, поэтому захват и ввод выполняет отдельный процесс, запущенный внутрь
 /// интерактивного сеанса от имени SYSTEM.
 /// </summary>
 public static class SessionHelper
@@ -172,7 +172,7 @@ public static class SessionHelper
             }
 
             error = systemError;
-            Log.Warn($"Не удалось запустить агента от SYSTEM в сеансе {sessionId}: {systemError}. " +
+            Log.Warn($"Не удалось запустить процесс от SYSTEM в сеансе {sessionId}: {systemError}. " +
                      "Пробуем от имени пользователя.", nameof(SessionHelper));
         }
 
@@ -187,7 +187,7 @@ public static class SessionHelper
         // Дублировать собственный токен не требуется — у него уже тот же сеанс.
         if (TryLaunchWithCurrentToken(executable, arguments, sessionId, out processId, out var selfError))
         {
-            Log.Info($"Агент запущен токеном текущего процесса (сеанс {sessionId}): " +
+            Log.Info($"Процесс запущен токеном текущего процесса (сеанс {sessionId}): " +
                      "захват защищённого рабочего стола (UAC, экран входа) недоступен.", nameof(SessionHelper));
             return true;
         }
