@@ -180,12 +180,14 @@ public sealed class ShellViewModel : ObservableObject
             return;
         }
 
-        var existing = Connections.FirstOrDefault(connection =>
-            string.Equals(connection.Host, values.Host, StringComparison.OrdinalIgnoreCase) &&
-            connection.Port == values.Port);
+        // Одинаковым считаем подключение, у которого совпадает всё: имя, адрес, порт и способ
+        // входа с его данными. Раньше сравнивался только адрес с портом, поэтому нельзя было
+        // завести второй вход к тому же серверу (пароль и ключ, две учётные записи) — добавление
+        // молча отклонялось, хотя это законная пара плиток.
+        var existing = Connections.FirstOrDefault(connection => IsSameConnection(connection, values));
         if (existing is not null)
         {
-            Status = $"Подключение «{existing.Caption}» уже есть в списке.";
+            Status = $"Такое подключение уже есть в списке: «{existing.Caption}».";
             SelectedConnection = existing;
             return;
         }
@@ -195,6 +197,20 @@ public sealed class ShellViewModel : ObservableObject
         SaveBook();
         Status = $"Добавлено: {values.Caption}";
     }
+
+    /// <summary>
+    /// Совпадают ли два подключения целиком: имя, адрес, порт, способ входа и его данные.
+    /// Совпадение только адреса дубликатом не считается — к одному серверу бывает несколько
+    /// входов, и отличаться они могут как способом, так и учётной записью.
+    /// </summary>
+    private static bool IsSameConnection(SavedConnection left, SavedConnection right)
+        => string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase) &&
+           string.Equals(left.Host, right.Host, StringComparison.OrdinalIgnoreCase) &&
+           left.Port == right.Port &&
+           left.LoginType == right.LoginType &&
+           string.Equals(left.UserName, right.UserName, StringComparison.OrdinalIgnoreCase) &&
+           string.Equals(left.Password, right.Password, StringComparison.Ordinal) &&
+           string.Equals(left.KeyBase64, right.KeyBase64, StringComparison.Ordinal);
 
     /// <summary>Меняет параметры подключения; возвращает обновлённую модель.</summary>
     public SavedConnection? EditConnection(SavedConnection? target)
