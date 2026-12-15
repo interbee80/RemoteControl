@@ -59,7 +59,7 @@ public static class SelfTest
             ("Команды v2: формат [тип][длина][данные] и IProtocol по TCP", TestCommandProtocol),
             ("Команды v2: пришедшая до подписчика команда не теряется", TestEarlyCommandIsKept),
             ("Вход v2: три способа, кодирование и разбор команды", TestLoginCommands),
-            ("Вход v2: без входа других команд нет — шлюз и TCP", TestLoginGate),
+            ("Политика сервера: до авторизации только вход, привязка и служебные команды", TestServerCommandPolicy),
             ("Метрики v2: счётчики по типам команд", TestCommandMetrics),
             ("Настройка передачи v2: поля с идентификатором и длиной", TestTransferConfig),
             ("Видео v2: экран, кадр, тайлы и курсор", TestVideoCommands),
@@ -1059,8 +1059,8 @@ public static class SelfTest
         try
         {
             var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
-            var acceptTask = CommandProtocol.AcceptAsync(listener, cts.Token);
-            await using var client = await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
+            var acceptTask = ClientCommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var client = await ClientCommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
             await using var server = await acceptTask;
 
             var received = new ConcurrentQueue<(ushort Type, byte[] Data)>();
@@ -1296,147 +1296,123 @@ public static class SelfTest
     }
 
     /// <summary>
-    /// Правило «без входа никаких других команд нет». Проверяется и само правило
-    /// (состояния сеанса, что разрешено до входа, повторный и неудачный вход), и его
-    /// исполнение на настоящем TCP: клиент не может отправить постороннюю команду,
-    /// а сервер не отдаёт её обработчику, пока вход не выполнен.
+    /// Политика сервера: до авторизации разрешены только вход, привязка и служебные команды,
+    /// после — набор, положенный роли соединения; клиент не ограничивает ничего.
     /// </summary>
-    private static bool TestLoginGate()
+    /// <remarks>
+    /// Раньше это правило жило в отдельном классе-обёртке, которым никто не пользовался, а сервер
+    /// проверял вход руками в четырёх обработчиках из шестнадцати: в остальных (мышь, клавиши,
+    /// защищённое внимание, обновление до правки) до входа проходило всё. Теперь таблица одна
+    /// и проверяется здесь целиком, включая то, что кадры не уходят на управляющее соединение.
+    /// </remarks>
+    private static bool TestServerCommandPolicy()
     {
-        var gate = new LoginGate();
-        Assert(gate.State == SessionState.Anonymous, "сеанс должен начинаться без входа");
-        Assert(gate.CanSend(CommandType.LoginRequest), "до входа запрещён запрос входа");
-        Assert(gate.CanReceive(CommandType.LoginResult), "до входа запрещён приём результата входа");
-        Assert(gate.CanSend(CommandType.Ping) && gate.CanReceive(CommandType.Pong),
-            "до входа запрещены проверки живучести");
-        Assert(gate.CanSend(CommandType.Bye), "до входа запрещено корректное завершение");
-        Assert(!gate.CanSend(CommandType.Unknown), "до входа разрешена команда Unknown");
-        Assert(!gate.CanSend((CommandType)0x0100), "до входа разрешена команда видео");
-        Assert(!gate.CanReceive((CommandType)0x0200), "до входа разрешён приём команды ввода");
+        // --- до авторизации ---
+        var before = new ServerCommandProtocol();
+        Assert(!before.IsAuthorized && before.Role is null, "сеанс должен начинаться без авторизации");
+        Assert(before.CanReceive(CommandType.LoginRequest) && before.CanSend(CommandType.LoginResult),
+            "до авторизации запрещён вход");
+        Assert(before.CanReceive(CommandType.Bind) && before.CanSend(CommandType.BindOk),
+            "до авторизации запрещена привязка потока");
+        Assert(before.CanSend(CommandType.Ping) && before.CanReceive(CommandType.Pong) &&
+               before.CanReceive(CommandType.Bye),
+            "до авторизации запрещены служебные команды");
+        Assert(!before.CanReceive(CommandType.MouseMove), "до авторизации разрешено движение мыши");
+        Assert(!before.CanReceive(CommandType.MouseButton), "до авторизации разрешены кнопки мыши");
+        Assert(!before.CanReceive(CommandType.Key), "до авторизации разрешены клавиши");
+        Assert(!before.CanReceive(CommandType.SecureAttention), "до авторизации разрешено Ctrl+Alt+Del");
+        Assert(!before.CanReceive(CommandType.ConfigSet), "до авторизации разрешена настройка передачи");
+        Assert(!before.CanReceive(CommandType.UpdateOffer), "до авторизации разрешена заявка на обновление");
+        Assert(!before.CanSend(CommandType.VideoFrameBegin), "до авторизации сервер шлёт кадры");
 
-        Assert(!gate.ApplyLoginResult(LoginStatus.BadCredentials), "неудачный вход открыл сеанс");
-        Assert(gate.State == SessionState.Anonymous, "после отказа состояние должно остаться «без входа»");
-        Assert(gate.ApplyLoginResult(LoginStatus.Ok), "успешный вход не открыл сеанс");
-        Assert(gate.CanSend((CommandType)0x0100) && gate.CanReceive((CommandType)0x0200),
-            "после входа посторонние команды запрещены");
-        Assert(!gate.ApplyLoginResult(LoginStatus.Ok),
-            "повторный успешный результат не должен открывать сеанс заново");
-        Assert(gate.State == SessionState.Authenticated, "повторный вход испортил состояние");
+        // --- управляющее соединение ---
+        var control = new ServerCommandProtocol();
+        Assert(control.AuthorizeControl(), "вход не открыл управляющее соединение");
+        Assert(control.Role == SessionRole.Control, $"роль после входа: {control.Role}");
+        Assert(!control.AuthorizeControl(), "повторный вход авторизовал соединение ещё раз");
+        Assert(control.CanReceive(CommandType.MouseMove) && control.CanReceive(CommandType.Key) &&
+               control.CanReceive(CommandType.SecureAttention),
+            "после входа запрещён ввод");
+        Assert(control.CanReceive(CommandType.UpdateOffer) && control.CanSend(CommandType.UpdateDecision),
+            "после входа запрещено обновление");
+        Assert(control.CanSend(CommandType.ConfigState), "после входа запрещено состояние настройки");
+        Assert(!control.CanSend(CommandType.VideoFrameBegin), "на управляющем соединении уходят кадры");
+        Assert(!control.CanReceive(CommandType.Bind), "на управляющем соединении принимается привязка");
+        Assert(!control.CanReceive(CommandType.LoginRequest), "после входа принимается повторный вход");
 
-        gate.MarkClosed();
-        Assert(!gate.CanSend(CommandType.LoginRequest) && !gate.CanReceive(CommandType.LoginResult),
-            "после закрытия соединения команды всё ещё разрешены");
+        // --- соединение данных: видео ---
+        var video = new ServerCommandProtocol();
+        Assert(video.AuthorizeData(DataStreamKind.Video), "привязка не открыла соединение данных");
+        Assert(video.Role == SessionRole.Data && video.StreamKind == DataStreamKind.Video,
+            "соединение данных получило чужую роль");
+        Assert(video.CanSend(CommandType.VideoFrameBegin) && video.CanSend(CommandType.VideoFrameTile) &&
+               video.CanSend(CommandType.VideoScreenInfo) && video.CanReceive(CommandType.VideoKeyframeRequest),
+            "на видеопотоке запрещены видеокоманды");
+        Assert(!video.CanReceive(CommandType.MouseMove) && !video.CanReceive(CommandType.Key),
+            "на видеопотоке разрешён ввод");
+        Assert(!video.CanReceive(CommandType.UpdateOffer), "на видеопотоке разрешено обновление");
 
-        return TestLoginGateOverTcpAsync().GetAwaiter().GetResult();
+        // --- клиент: без ограничений ---
+        var client = new ClientCommandProtocol();
+        Assert(client.CanSend(CommandType.LoginRequest) && client.CanSend(CommandType.MouseMove) &&
+               client.CanReceive(CommandType.VideoFrameTile) && client.CanReceive(CommandType.LoginResult),
+            "клиент ограничивает команды, хотя не должен");
+
+        return TestServerCommandPolicyOverTcpAsync().GetAwaiter().GetResult();
     }
 
-    private static async Task<bool> TestLoginGateOverTcpAsync()
+    /// <summary>
+    /// Исполнение политики на настоящем TCP: команда, которую сервер не разрешает, не доходит
+    /// до обработчика, а после авторизации тот же тип проходит целиком и невредимым.
+    /// </summary>
+    private static async Task<bool> TestServerCommandPolicyOverTcpAsync()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var metrics = MetricsSnapshot.Start();
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
         try
         {
-            const string password = "ПарольСервера-123";
-            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
-            var acceptTask = CommandProtocol.AcceptAsync(listener, cts.Token);
-            await using var client = new GatedProtocol(
-                await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token), role: "клиент самотеста");
-            await using var server = new GatedProtocol(await acceptTask, role: "сервер самотеста");
+            var acceptTask = ServerCommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var client = await ClientCommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
+            await using var server = await acceptTask;
 
-            var loginReceived = new TaskCompletionSource<LoginCommand?>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-            var resultReceived = new TaskCompletionSource<LoginResultCommand?>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-            var otherCommands = new ConcurrentQueue<(CommandType Type, byte[] Data)>();
-            using var otherSignal = new SemaphoreSlim(0);
-
+            var received = new ConcurrentQueue<(CommandType Type, byte[] Data)>();
+            using var signal = new SemaphoreSlim(0);
             server.Recv += (type, data) =>
             {
-                if (type == CommandType.LoginRequest)
-                {
-                    BaseCommandData.TryDecode<LoginCommand>(data, out var command, out _);
-                    loginReceived.TrySetResult(command);
-                    return;
-                }
-
-                otherCommands.Enqueue((type, data));
-                otherSignal.Release();
+                received.Enqueue((type, data));
+                signal.Release();
             };
 
-            client.Recv += (type, data) =>
-            {
-                if (type == CommandType.LoginResult)
-                {
-                    BaseCommandData.TryDecode<LoginResultCommand>(data, out var command, out _);
-                    resultReceived.TrySetResult(command);
-                }
-            };
+            // 1. До авторизации мышь не доходит до обработчика: клиент отправляет, сервер молчит.
+            var mouse = new MouseMoveCommand(10, 20).GenerateData();
+            await client.Send(CommandType.MouseMove, mouse, cts.Token);
+            await Task.Delay(200, cts.Token);
+            Assert(received.IsEmpty, "до авторизации сервер отдал команду ввода обработчику");
+            Assert(metrics.Commands(CommandType.MouseMove, CommandFlow.Dropped) == 1,
+                "не посчитана команда, отброшенная политикой сервера");
 
-            // 1. До входа посторонняя команда не уходит через шлюз клиента…
-            var forbidden = new byte[] { 1, 2, 3, 4 };
-            var refused = false;
-            try
-            {
-                await client.Send((CommandType)0x0200, forbidden, cts.Token);
-            }
-            catch (ProtocolException)
-            {
-                refused = true;
-            }
+            // 2. Вход разрешён и доходит; после авторизации тот же тип проходит.
+            await client.Send(new LoginCommand("пароль"), cts.Token);
+            Assert(await signal.WaitAsync(TimeSpan.FromSeconds(15), cts.Token), "вход не дошёл до сервера");
+            Assert(received.TryDequeue(out var login) && login.Type == CommandType.LoginRequest,
+                "до сервера дошла не команда входа");
 
-            Assert(refused, "до входа посторонняя команда ушла, хотя должна быть запрещена");
-            Assert(metrics.Commands((CommandType)0x0200, CommandFlow.Dropped) == 1,
-                "не посчитана команда, отброшенная правилом входа у клиента");
+            Assert(server.AuthorizeControl(), "вход не авторизовал соединение");
+            await client.Send(CommandType.MouseMove, mouse, cts.Token);
+            Assert(await signal.WaitAsync(TimeSpan.FromSeconds(15), cts.Token),
+                "после входа команда ввода не дошла до сервера");
+            Assert(received.TryDequeue(out var delivered) && delivered.Type == CommandType.MouseMove,
+                "после входа пришла другая команда");
+            Assert(delivered.Data.AsSpan().SequenceEqual(mouse), "данные команды после входа повреждены");
 
-            // …а отправленная в обход шлюза — не доходит до обработчика на сервере.
-            await client.Inner.Send((CommandType)0x0200, forbidden, cts.Token);
-            await Task.Delay(150, cts.Token);
-            Assert(otherCommands.IsEmpty, "до входа сервер отдал постороннюю команду обработчику");
-            Assert(metrics.Commands((CommandType)0x0200, CommandFlow.Dropped) == 2,
-                "не посчитана команда, отброшенная правилом входа и на клиенте, и на сервере");
-
-            // 2. Вход: запрос, проверка данных сервером, результат клиенту.
-            var request = new LoginCommand(password);
-            await client.Send(request, cts.Token);
-
-            var login = await loginReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
-            Assert(login?.LoginType == LoginType.ServerPassword && login.Password == password,
-                "сервер получил неверные данные входа");
-
-            var result = new LoginResultCommand(LoginStatus.Ok, null, MakeKeyBytes(BindCommand.TokenBytes));
-            await server.Send(result, cts.Token);
-            Assert(server.ApplyLoginResult(LoginStatus.Ok), "сервер не открыл сеанс после успешного входа");
-
-            var clientResult = await resultReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
-            Assert(clientResult?.IsSuccess == true, "клиент не получил успешный результат входа");
-            Assert(client.ApplyLoginResult(clientResult!.Status), "клиент не открыл сеанс после входа");
-
-            // 3. После входа тот же запрещённый ранее тип проходит целиком и невредимым.
-            await client.Send((CommandType)0x0200, forbidden, cts.Token);
-            Assert(await otherSignal.WaitAsync(TimeSpan.FromSeconds(15), cts.Token),
-                "после входа команда не дошла до сервера");
-            Assert(otherCommands.TryDequeue(out var delivered), "команда потеряна в очереди самотеста");
-            Assert(delivered.Type == (CommandType)0x0200, "после входа пришла другая команда");
-            Assert(delivered.Data.AsSpan().SequenceEqual(forbidden), "данные команды после входа повреждены");
-
-            // 4. Метрики совпадают с тем, что произошло на самом деле. Обе стороны в одном
-            //    процессе, поэтому слушатель видит измерения обоих участников: команда 0x0200
-            //    дважды ушла по проводу (в обход шлюза и после входа) и дважды была принята,
-            //    а из приёма одна отброшена правилом входа.
-            Assert(metrics.Commands((CommandType)0x0200, CommandFlow.Sent) == 2,
-                $"отправлено {metrics.Commands((CommandType)0x0200, CommandFlow.Sent)} команд 0x0200 вместо 2");
-            Assert(metrics.Commands((CommandType)0x0200, CommandFlow.Received) == 2,
-                $"принято {metrics.Commands((CommandType)0x0200, CommandFlow.Received)} команд 0x0200 вместо 2");
-            Assert(metrics.Commands(CommandType.LoginRequest, CommandFlow.Sent) == 1,
-                "отправка команды входа не посчитана");
-            Assert(metrics.Commands(CommandType.LoginRequest, CommandFlow.Received) == 1,
-                "приём команды входа не посчитан");
-            Assert(metrics.Commands(CommandType.LoginResult, CommandFlow.Sent) == 1 &&
-                   metrics.Commands(CommandType.LoginResult, CommandFlow.Received) == 1,
-                "результат входа посчитан неверно");
-
+            // 3. На авторизованном управляющем соединении привязка потока уже запрещена:
+            //    роль соединения решилась входом, второй раз её не сменить.
+            await client.Send(new BindCommand(DataStreamKind.Video, new byte[BindCommand.TokenBytes]), cts.Token);
+            await Task.Delay(200, cts.Token);
+            Assert(received.IsEmpty, "авторизованное управляющее соединение приняло привязку потока");
             return true;
         }
         finally
@@ -1811,11 +1787,9 @@ public static class SelfTest
             var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
             var registry = new SessionTokenRegistry();
 
-            // --- управляющее соединение: вход выдаёт токен ---
-            var acceptControl = CommandProtocol.AcceptAsync(listener, cts.Token);
-            await using var controlClient = new GatedProtocol(
-                await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token), role: "клиент: управление");
-            await using var controlServer = new GatedProtocol(await acceptControl, role: "сервер: управление");
+            var acceptControl = ServerCommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var controlClient = await ClientCommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
+            await using var controlServer = await acceptControl;
 
             var loginReceived = new TaskCompletionSource<LoginCommand?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1844,11 +1818,10 @@ public static class SelfTest
                 }
             };
 
-            // На управляющем соединении привязка запрещена — даже если отправить её в обход шлюза.
-            var bypass = new BindCommand(DataStreamKind.Video, new byte[BindCommand.TokenBytes]);
-            await controlClient.Inner.Send(bypass, cts.Token);
+            // До входа посторонняя команда до обработчика не доходит — это политика сервера.
+            await controlClient.Send(CommandType.MouseMove, new MouseMoveCommand(1, 1).GenerateData(), cts.Token);
             await Task.Delay(150, cts.Token);
-            Assert(foreignOnControl.CurrentCount == 0, "сервер принял привязку на управляющем соединении");
+            Assert(foreignOnControl.CurrentCount == 0, "до входа сервер отдал обработчику постороннюю команду");
 
             await controlClient.Send(new LoginCommand(password), cts.Token);
             var loginCommand = await loginReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
@@ -1857,20 +1830,16 @@ public static class SelfTest
 
             var ticket = registry.Issue("session-1");
             await controlServer.Send(new LoginResultCommand(LoginStatus.Ok, null, ticket.Token), cts.Token);
-            Assert(controlServer.ApplyLoginResult(LoginStatus.Ok), "сервер не открыл сеанс после входа");
+            Assert(controlServer.AuthorizeControl(), "сервер не открыл сеанс после входа");
 
             var loginResult = await loginResultReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
             Assert(loginResult?.IsSuccess == true && loginResult.Token.AsSpan().SequenceEqual(ticket.Token),
                 "клиент не получил токен сеанса");
-            Assert(controlClient.ApplyLoginResult(loginResult!.Status), "клиент не открыл сеанс после входа");
 
             // --- соединение данных: привязка по токену, затем видео ---
-            var acceptVideo = CommandProtocol.AcceptAsync(listener, cts.Token);
-            await using var videoClient = new GatedProtocol(
-                await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token),
-                role: "клиент: видео", sessionRole: SessionRole.Data);
-            await using var videoServer = new GatedProtocol(await acceptVideo, role: "сервер: видео",
-                sessionRole: SessionRole.Data);
+            var acceptVideo = ServerCommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var videoClient = await ClientCommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
+            await using var videoServer = await acceptVideo;
 
             var bindReceived = new TaskCompletionSource<BindCommand?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1914,11 +1883,11 @@ public static class SelfTest
                 ? BindStatus.Ok
                 : status;
             await videoServer.Send(new BindOkCommand(bindStatus), cts.Token);
-            Assert(videoServer.ApplyBind(bindStatus), "сервер не открыл привязанное соединение");
+            Assert(bindStatus == BindStatus.Ok && videoServer.AuthorizeData(DataStreamKind.Video), "сервер не открыл привязанное соединение");
 
             var clientBindOk = await bindOkReceived.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token);
             Assert(clientBindOk?.IsSuccess == true, "клиент получил отказ привязки");
-            Assert(videoClient.ApplyBind(clientBindOk!.Status), "клиент не открыл привязанное соединение");
+            Assert(clientBindOk!.IsSuccess, "клиент получил отказ привязки");
 
             var geometry = new VideoScreenInfoCommand(1, VideoScreenInfoCommand.AllMonitors, DesktopKind.Default,
                 0, 0, 1920, 1080, 1920, 1080, 1.0, "Default");
@@ -1986,8 +1955,8 @@ public static class SelfTest
         try
         {
             var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
-            var acceptTask = CommandProtocol.AcceptAsync(listener, cts.Token);
-            await using var client = await CommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
+            var acceptTask = ClientCommandProtocol.AcceptAsync(listener, cts.Token);
+            await using var client = await ClientCommandProtocol.ConnectAsync("127.0.0.1", port, cts.Token);
             await using var server = await acceptTask;
 
             using var receiver = new VideoFrameReceiver();
@@ -2123,12 +2092,12 @@ public static class SelfTest
             await connect;
 
             // Приём запущен, подписчика нет: команда обязана придержаться, а не пропасть.
-            server = new CommandProtocol();
+            server = new ServerCommandProtocol();
             await server.Init(accepted.GetStream(), cts.Token);
 
-            client = new CommandProtocol();
+            client = new ClientCommandProtocol();
             await client.Init(serverTcp.GetStream(), cts.Token);
-            await client.Send(new PingCommand(), cts.Token);
+            await client.Send(new LoginCommand("ранний вход"), cts.Token);
 
             var deadline = DateTime.UtcNow.AddSeconds(10);
             while (server.ReceivedCommands == 0 && DateTime.UtcNow < deadline)
@@ -2142,7 +2111,7 @@ public static class SelfTest
             server.Recv += (type, _) => delivered.TrySetResult(type);
 
             var received = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
-            Assert(received == CommandType.Ping, $"при подписке пришла команда {received}, ожидался Ping");
+            Assert(received == CommandType.LoginRequest, $"при подписке пришла команда {received}, ожидался LoginRequest");
             return true;
         }
         finally
@@ -2300,7 +2269,7 @@ public static class SelfTest
                 PasswordHasher.Hash(password), "самотест", null, 5, coordinator, installer,
                 () => stopped.TrySetResult(true), cts.Token);
 
-            control = new CommandProtocol();
+            control = new ClientCommandProtocol();
             await control.Init(clientTcp.GetStream(), cts.Token);
 
             var login = new TaskCompletionSource<LoginResultCommand?>(
@@ -2674,7 +2643,7 @@ public static class SelfTest
                 TargetHost = "localhost",
             }, cancellationToken);
 
-            var secureProtocol = new CommandProtocol();
+            var secureProtocol = new ClientCommandProtocol();
             await secureProtocol.Init(ssl, cancellationToken);
             return secureProtocol;
         }
@@ -2683,7 +2652,7 @@ public static class SelfTest
         {
             var plain = new TcpClient { NoDelay = true };
             await plain.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
-            var protocol = new CommandProtocol();
+            var protocol = new ClientCommandProtocol();
             await protocol.Init(plain.GetStream(), cancellationToken);
             return protocol;
         }

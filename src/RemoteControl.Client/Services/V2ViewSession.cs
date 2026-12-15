@@ -343,7 +343,7 @@ public sealed class V2ViewSession : IAsyncDisposable
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             }, cancellationToken).ConfigureAwait(false);
 
-            var secureProtocol = new CommandProtocol();
+            var secureProtocol = new ClientCommandProtocol();
             await secureProtocol.Init(ssl, cancellationToken).ConfigureAwait(false);
             Log.Info("Режим просмотра: канал TLS", nameof(V2ViewSession));
             return secureProtocol;
@@ -361,7 +361,7 @@ public sealed class V2ViewSession : IAsyncDisposable
             plain.ReceiveBufferSize = 512 * 1024;
             plain.SendBufferSize = 512 * 1024;
 
-            var protocol = new CommandProtocol();
+            var protocol = new ClientCommandProtocol();
             await protocol.Init(plain.GetStream(), cancellationToken).ConfigureAwait(false);
             return protocol;
         }

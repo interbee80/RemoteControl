@@ -26,7 +26,7 @@ namespace RemoteControl.Server.V2;
 /// </remarks>
 public sealed class V2ScreenSession : IAsyncDisposable
 {
-    private readonly CommandProtocol _protocol;
+    private readonly ServerCommandProtocol _protocol;
     private readonly SessionTokenRegistry _tokens;
     private readonly string _passwordHash;
     private readonly int _defaultFrameRate;
@@ -57,13 +57,10 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Как сеанс называется в координаторе обновления.</summary>
     private readonly string _ownerId;
 
-    /// <summary>Когда пришла последняя команда — по ней работает сторож простоя.</summary>
-    private long _lastCommandMs = Environment.TickCount64;
-
     /// <summary>Простой, после которого сеанс закрывается (клавиши при этом отпускаются).</summary>
     private const int IdleTimeoutSeconds = 30;
 
-    private bool _loggedIn;
+    /// <summary>Поток привязан: повторная привязка на этом соединении запрещена.</summary>
     private bool _bound;
 
     public V2ScreenSession(Stream stream, SessionTokenRegistry tokens, string passwordHash, string address,
@@ -71,7 +68,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         IServerUpdateInstaller? installer = null, Action? stopAfterUpdate = null,
         CancellationToken serverToken = default)
     {
-        _protocol = new CommandProtocol();
+        _protocol = new ServerCommandProtocol();
         _tokens = tokens;
         _passwordHash = passwordHash;
         _address = address;
@@ -101,9 +98,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
 
     private void OnCommand(CommandType type, byte[] data)
     {
-        // Любая команда — признак живого клиента. Сторож простоя закрывает сеанс, если
-        // клиент замолчал: иначе зажатые клавиши оставались бы нажатыми бесконечно.
-        _lastCommandMs = Environment.TickCount64;
+        // Признак живого клиента ведёт сам протокол (время приёма обновляется и для служебных
+        // команд, которые до обработчика не доходят): по нему работает сторож простоя.
 
         // Обработчик вызывается из цикла приёма: тяжёлое — в отдельную задачу, чтобы не
         // задерживать чтение следующих команд.
@@ -146,9 +142,6 @@ public sealed class V2ScreenSession : IAsyncDisposable
                     HandleSecureAttention();
                     break;
 
-                case CommandType.Ping:
-                    await _protocol.Send(new PongCommand(), _cts.Token).ConfigureAwait(false);
-                    break;
                 case CommandType.MouseButton:
                     HandleMouseButton(data);
                     break;
@@ -168,10 +161,6 @@ public sealed class V2ScreenSession : IAsyncDisposable
                 case CommandType.UpdateCommit:
                     await HandleUpdateCommitAsync(data).ConfigureAwait(false);
                     break;
-
-                case CommandType.Bye:
-                    _protocol.Close();
-                    break;
             }
         }
         catch (Exception ex)
@@ -183,14 +172,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Заявка на обновление: сервер решает, брать ли пакет, и отвечает решением.</summary>
     private async Task HandleUpdateOfferAsync(byte[] data)
     {
-        // Обновление ставит файлы программы и перезапускает службу, поэтому оно доступно только
-        // вошедшему оператору: иначе любой, кто дотянется до порта, подменил бы сервер своим.
-        if (!_loggedIn)
-        {
-            await SendDecisionAsync(UpdateStatus.Denied, 0,
-                "нужен вход: обновление принимается только от вошедшего оператора").ConfigureAwait(false);
-            return;
-        }
+        // Что обновление доступно только вошедшему оператору, теперь проверяет протокол
+        // (ServerCommandProtocol): до авторизации команда сюда не доходит вовсе.
 
         // Отказ до передачи: незачем гонять сотни килобайт туда, где пакет всё равно
         // не поставят — приём обновлений выключен или установки за спиной нет.
@@ -225,7 +208,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Кусок пакета: принимается по порядку, ответ не ждёт.</summary>
     private async Task HandleUpdateChunkAsync(byte[] data)
     {
-        if (_updates is null || !_loggedIn)
+        if (_updates is null)
         {
             return;
         }
@@ -273,12 +256,6 @@ public sealed class V2ScreenSession : IAsyncDisposable
             return;
         }
 
-        if (!_loggedIn)
-        {
-            await SendResultAsync(command.TransferId, UpdateStatus.Denied, BuildVersion.Current,
-                "нужен вход: обновление принимается только от вошедшего оператора").ConfigureAwait(false);
-            return;
-        }
 
         // Commit отвечает «принят» и переводит обновление в состояние «применяется»: пакет
         // проверен по сумме, и с этого момента его ставят, а не досылают.
@@ -450,7 +427,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
                 return;
             }
 
-            if (Environment.TickCount64 - _lastCommandMs <= IdleTimeoutSeconds * 1000L)
+            if (DateTime.UtcNow - _protocol.LastReceivedUtc <= TimeSpan.FromSeconds(IdleTimeoutSeconds))
             {
                 continue;
             }
@@ -561,9 +538,12 @@ public sealed class V2ScreenSession : IAsyncDisposable
         }
 
         _ticket = _tokens.Issue($"v2-{_address}");
-        _loggedIn = true;
+
+        // Сначала результат, потом авторизация: LoginResult разрешён только до входа, а после
+        // открытия набора команд управляющего соединения он уже не пройдёт политику протокола.
         await _protocol.Send(new LoginResultCommand(LoginStatus.Ok, null, _ticket.Token), _cts.Token)
             .ConfigureAwait(false);
+        _protocol.AuthorizeControl();
         Log.Info($"[{_address}] вход выполнен, токен выдан", nameof(V2ScreenSession));
     }
 
@@ -607,7 +587,11 @@ public sealed class V2ScreenSession : IAsyncDisposable
         }
 
         _bound = true;
+
+        // Тот же порядок, что и со входом: итог привязки уходит до авторизации — после неё
+        // BindOk на этом соединении уже не разрешён.
         await _protocol.Send(new BindOkCommand(BindStatus.Ok), _cts.Token).ConfigureAwait(false);
+        _protocol.AuthorizeData(DataStreamKind.Video);
         Log.Info($"[{_address}] видео привязано, начинаю передачу экрана", nameof(V2ScreenSession));
 
         _source = new ScreenVideoSource();
@@ -617,10 +601,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
 
     private async Task HandleConfigAsync(byte[] data)
     {
-        if (!_loggedIn)
-        {
-            return;
-        }
+
 
         if (!BaseCommandData.TryDecode<ConfigSetCommand>(data, out var command, out var error) || command is null)
         {
