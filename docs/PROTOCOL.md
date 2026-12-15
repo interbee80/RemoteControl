@@ -863,8 +863,7 @@ legacy-входа «обновить сервер» по v1 не будет: п�
 ввод не принимается, команды сеанса, буфер обмена и звук не обслуживаются.
 
 ```
-сервер:  RemoteControl.Server.exe --password «пароль» [--port 7451] [--fps 12] [--quality 70]
-         RemoteControl.Server.exe --classic                          — прежний сервер (старый протокол)
+сервер:  RemoteControl.Server.exe --v2-screen --port 7451 --password «пароль» [--fps 12] [--quality 70]
 клиент:  RemoteControl.Client.exe                                   — оболочка v2 (список подключений + вкладки)
          RemoteControl.Client.exe --v2-view 127.0.0.1 7451 «пароль»  — быстрый просмотр одного сервера
 
