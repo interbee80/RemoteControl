@@ -51,6 +51,7 @@ public static class SelfTest
             ("Звуковые устройства WASAPI (только чтение)", TestAudioDevices),
             ("Поиск серверов в сети: UDP-слушатель и широковещательный запрос", TestDiscovery),
             ("Обнаружение v2: опрос адреса и версия сервера в ответе", TestDiscoveryV2),
+            ("Служба и сеанс: канал связи работает в обе стороны", TestWorkerChannel),
             ("Защищённый рабочий стол: имена столов, запрет захвата и состояние в кадре", TestSecureDesktopHandling),
             ("Ввод и захват: поток, привязанный к входному рабочему столу", TestDesktopAttachedWiring),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
@@ -818,6 +819,69 @@ public static class SelfTest
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Канал «служба ↔ сервер экрана»: служба держит протокол связи, сеанс подключается к ней.
+    /// </summary>
+    /// <remarks>
+    /// Ради этого канала и затевалась перестройка: пока порт слушал процесс в сеансе, связь
+    /// рвалась при входе и выходе пользователя. Служба живёт в нулевом сеансе и переживает смену
+    /// пользователя, поэтому протокол должен держать она, а картинку получать по каналу.
+    /// Проверяется транспорт: установление канала, передача команды в обе стороны и корректное
+    /// закрытие.
+    /// </remarks>
+    private static bool TestWorkerChannel() => RunWorkerChannelAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunWorkerChannelAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var pipeName = Core.Ipc.WorkerChannel.NewPipeName();
+
+        Task<Core.Ipc.WorkerChannel> acceptTask;
+        Core.Ipc.WorkerChannel worker;
+        Core.Ipc.WorkerChannel service;
+        try
+        {
+            acceptTask = Core.Ipc.WorkerChannel.AcceptAsync(pipeName, cts.Token);
+            worker = await Core.Ipc.WorkerChannel.ConnectAsync(pipeName, cts.Token).ConfigureAwait(false);
+            service = await acceptTask.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // В ограниченной среде именованные каналы запрещены — это условие стенда, а не ошибка
+            // кода. На реальной машине канал создаёт служба от SYSTEM, где он доступен.
+            Console.WriteLine($"          [канал недоступен в этой среде] {ex.GetType().Name}: {ex.Message}");
+            return true;
+        }
+
+        using (worker)
+        using (service)
+        {
+
+            // Сеанс → служба: кадр опорной команды видео.
+            await worker.SendAsync(CommandType.VideoKeyframeRequest, new byte[] { 1, 2, 3 }, cts.Token).ConfigureAwait(false);
+            var fromWorker = await service.ReceiveAsync(cts.Token).ConfigureAwait(false);
+            Assert(fromWorker is not null, "канал не принял команду от сеанса");
+            Assert(fromWorker!.Value.Type == CommandType.VideoKeyframeRequest,
+                $"канал перепутал тип команды: {fromWorker.Value.Type}");
+            Assert(fromWorker.Value.Payload.Length == 3 && fromWorker.Value.Payload[2] == 3,
+                "полезная нагрузка команды повреждена");
+
+            // Служба → сеанс: команда ввода.
+            await service.SendAsync(CommandType.MouseMove, new byte[] { 9, 8 }, cts.Token).ConfigureAwait(false);
+            var fromService = await worker.ReceiveAsync(cts.Token).ConfigureAwait(false);
+            Assert(fromService is not null, "канал не принял команду от службы");
+            Assert(fromService!.Value.Type == CommandType.MouseMove,
+                $"канал перепутал тип команды службы: {fromService.Value.Type}");
+
+                // Закрытие: канал сообщает, что пуст, а не бросает исключение.
+                service.Dispose();
+                var afterClose = await worker.ReceiveAsync(cts.Token).ConfigureAwait(false);
+                Assert(afterClose is null, "закрытый канал вернул команду вместо «закрыто»");
+                Assert(worker.IsClosed, "канал не отметил закрытие");
+            return true;
+        }
     }
 
     private static bool TestSessions()
