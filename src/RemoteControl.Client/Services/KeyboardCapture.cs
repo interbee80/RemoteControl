@@ -35,6 +35,9 @@ public sealed class KeyboardCapture : IDisposable
     /// </summary>
     private bool _capsLock;
 
+    /// <summary>Защищённое внимание уже отправлено для текущего удержания Ctrl+Alt+End.</summary>
+    private bool _secureAttentionSent;
+
     /// <summary>Клавиша отправлена на сервер: (виртуальный код, скан-код, действие, extended, system).</summary>
     public event Action<KeyCommand>? KeySent;
 
@@ -127,6 +130,7 @@ public sealed class KeyboardCapture : IDisposable
         _alt = false;
         _shift = false;
         _capsLock = false;
+        _secureAttentionSent = false;
     }
 
     private bool ShouldSuppress(int virtualKey)
@@ -155,8 +159,20 @@ public sealed class KeyboardCapture : IDisposable
         // его роль играет Ctrl+Alt+End — сервер отправит защищённое внимание сам.
         if (_ctrl && _alt && virtualKey == VirtualEnd && down)
         {
-            SecureAttentionRequested?.Invoke();
+            // Автоповтор удерживаемой клавиши не должен превращаться в поток Ctrl+Alt+Del:
+            // на сервере это дорогая операция, а в журнале — лавина одинаковых строк.
+            if (!_secureAttentionSent)
+            {
+                _secureAttentionSent = true;
+                SecureAttentionRequested?.Invoke();
+            }
+
             return;
+        }
+
+        if (virtualKey == VirtualEnd && !down)
+        {
+            _secureAttentionSent = false;
         }
 
         if (IsExitCombination(virtualKey) && down)
