@@ -424,6 +424,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Защищённое внимание: Ctrl+Alt+Del, только через SendSAS.</summary>
     private void HandleSecureAttention()
     {
+        Log.Info($"[{_address}] ПРИЁМ защищённое внимание (Ctrl+Alt+Del)", nameof(V2ScreenSession));
         if (!_injector.SendSecureAttention(out var error))
         {
             Log.Warn($"[{_address}] защищённое внимание не отправлено: {error}", nameof(V2ScreenSession));

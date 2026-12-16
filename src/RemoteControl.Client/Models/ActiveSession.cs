@@ -266,6 +266,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         }
 
         Send(protocol => protocol.SendSecureAttentionAsync());
+        Log.Info("ОТПРАВКА защищённое внимание (Ctrl+Alt+Del на сервере)", nameof(ActiveSession));
         ShowStatus("Отправлено защищённое внимание (Ctrl+Alt+Del на сервере).");
     }
 
