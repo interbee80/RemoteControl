@@ -52,6 +52,7 @@ public static class SelfTest
             ("Поиск серверов в сети: UDP-слушатель и широковещательный запрос", TestDiscovery),
             ("Обнаружение v2: опрос адреса и версия сервера в ответе", TestDiscoveryV2),
             ("Защищённый рабочий стол: имена столов, запрет захвата и состояние в кадре", TestSecureDesktopHandling),
+            ("Ввод и захват: поток, привязанный к входному рабочему столу", TestDesktopAttachedWiring),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -700,6 +701,49 @@ public static class SelfTest
         {
             Assert(described.DesktopKind == DesktopKind.Default,
                 $"обычный рабочий стол описан как {described.DesktopKind}");
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Ввод и захват идут с потока, постоянно привязанного к входному рабочему столу.
+    /// </summary>
+    /// <remarks>
+    /// Ради этого всё и делалось: на потоке из пула Windows отказывает в SetThreadDesktop, а
+    /// после выхода пользователя поток остаётся на уничтоженном столе — картинка замирает, а
+    /// ввод пропадает. Проверяется, что поток привязывается к рабочему столу, что внедрение
+    /// проходит и что захват с этого потока работает и знает, откуда снят кадр.
+    /// </remarks>
+    private static bool TestDesktopAttachedWiring()
+    {
+        using var thread = new Core.Win32.DesktopAttachedThread("selftest-desktop");
+        var name = thread.Run(() => Core.Win32.DesktopAccess.GetThreadDesktopName());
+        Assert(name.Length > 0, "имя рабочего стола на привязанном потоке пусто");
+        Assert(thread.DesktopName.Length > 0, "поток не сообщает свой рабочий стол");
+        Assert(thread.LastAttachError is null,
+            $"привязка к рабочему столу не удалась: {thread.LastAttachError}");
+
+        var injector = new Core.Input.InputInjector();
+        var point = System.Windows.Forms.Cursor.Position;
+        // Двигаем курсор на его же место: видимого эффекта нет, а путь внедрения проверен.
+        var records = new List<Core.Input.InputRecord>
+        {
+            Core.Input.InputRecord.MouseMove((ushort)point.X, (ushort)point.Y, Environment.TickCount),
+        };
+
+        var injected = injector.Inject(records, new Rectangle(0, 0, 1920, 1080), out var injectError);
+        Assert(injected, $"ввод не внедрён: {injectError}");
+        Assert(injector.EventsInjected > 0, "счётчик внедрённых событий не вырос");
+
+        // Захват на привязанном потоке: кадр снимается и знает свой рабочий стол.
+        using var source = new V2.ScreenVideoSource(allowSecureDesktop: true);
+        var captured = source.TryCapture(out var frame, out var captureError);
+        Assert(frame is not null || !string.IsNullOrEmpty(captureError),
+            $"захват молчит: не вернул ни кадра, ни причины (geometryChanged={captured})");
+        if (frame is not null)
+        {
+            Assert(frame.Width > 0 && frame.Height > 0, "захваченный кадр пустой");
         }
 
         return true;

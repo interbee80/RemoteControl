@@ -26,7 +26,8 @@ public static class DesktopAccess
         public override string ToString() => $"{Name}{(IsSecure ? " (защищённый)" : string.Empty)}";
     }
 
-    private const uint DesktopRights =
+    /// <summary>Права, с которыми открывается рабочий стол: чтение, запись, создание окон, переключение.</summary>
+    internal const uint DesktopRights =
         Win32Types.DESKTOP_READOBJECTS | Win32Types.DESKTOP_WRITEOBJECTS |
         Win32Types.DESKTOP_CREATEWINDOW | Win32Types.DESKTOP_SWITCHDESKTOP;
 

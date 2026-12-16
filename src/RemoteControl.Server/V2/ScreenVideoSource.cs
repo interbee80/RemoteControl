@@ -19,6 +19,11 @@ namespace RemoteControl.Server.V2;
 public sealed class ScreenVideoSource : IDisposable
 {
     private readonly ScreenGrabber _grabber = new();
+
+    // Захват идёт на отдельном потоке, постоянно привязанном к входному рабочему столу: после
+    // выхода пользователя или UAC поток из пула остаётся на уничтоженном столе, и картинка
+    // замирает.
+    private readonly DesktopAttachedThread _captureThread;
     private readonly bool _captureAllMonitors;
     private readonly double _scale;
     private readonly bool _drawCursor;
@@ -41,6 +46,7 @@ public sealed class ScreenVideoSource : IDisposable
         _scale = Math.Clamp(scale, 0.25, 1.0);
         _drawCursor = drawCursor;
         _allowSecureDesktop = allowSecureDesktop;
+        _captureThread = new DesktopAttachedThread("screen-capture", allowSecureDesktop);
     }
 
     /// <summary>Описание экрана для текущих настроек — до первого захвата.</summary>
@@ -78,8 +84,13 @@ public sealed class ScreenVideoSource : IDisposable
             _geometryId++;
         }
 
-        var captured = _grabber.Capture(capture, _scale, _drawCursor, out var desktopChanged, out error,
-            _allowSecureDesktop);
+        var (captured, desktopChanged, captureError) = _captureThread.Run(() =>
+        {
+            var ok = _grabber.Capture(capture, _scale, _drawCursor, out var changed, out var failure,
+                _allowSecureDesktop, attachDesktop: false);
+            return (ok, changed, failure);
+        });
+        error = captureError;
 
         // Смена рабочего стола (UAC, экран входа и обратно) — это другой экран: клиенту нужен
         // новый опорный кадр, иначе он будет показывать старую картинку поверх новой.
@@ -121,5 +132,9 @@ public sealed class ScreenVideoSource : IDisposable
             : DesktopKind.SecureUac;
     }
 
-    public void Dispose() => _grabber.Dispose();
+    public void Dispose()
+    {
+        _captureThread.Dispose();
+        _grabber.Dispose();
+    }
 }

@@ -17,6 +17,12 @@ public sealed class InputInjector
     private readonly List<INPUT> _buffer = new(64);
     private readonly object _gate = new();
 
+    /// <summary>
+    /// Поток внедрения: создаётся один раз и постоянно привязан к входному рабочему столу.
+    /// На защищённом столе (UAC, экран входа) только так и работает SendInput.
+    /// </summary>
+    private readonly DesktopAttachedThread _thread = new("input-injection");
+
     public long EventsInjected { get; private set; }
     public long EventsFailed { get; private set; }
     public string? LastError { get; private set; }
@@ -30,77 +36,19 @@ public sealed class InputInjector
             return true;
         }
 
-        DesktopAccess.Scope? scope = null;
+        // Всё внедрение — на отдельном потоке, который держит привязку к входному рабочему столу.
+        // Переключать рабочий стол на вызывающем потоке нельзя: он из пула, Windows отвечает
+        // «занято» (170) либо поток остаётся на уже уничтоженном столе — так ввод и пропадал
+        // в UAC и на экране входа.
         try
         {
-            // Поток переключаем на входной рабочий стол ТОЛЬКО если он действительно другой
-            // (например, активен экран входа или UAC). Переключение на тот же самый рабочий
-            // стол ломает SendInput: он начинает отвечать «отказано в доступе» (код 5),
-            // потому что поток теряет привязку к очереди ввода. Раньше ввод не внедрялся
-            // вообще ни в одном обычном сеансе — именно из-за этого.
-            var input = DesktopAccess.QueryInputDesktop();
-            var threadDesktop = DesktopAccess.GetThreadDesktopName();
-            var needsSwitch = input.Opened &&
-                              !string.Equals(input.Name, threadDesktop, StringComparison.OrdinalIgnoreCase);
-            if (needsSwitch)
+            var (ok, reason) = _thread.Run(() =>
             {
-                scope = DesktopAccess.Scope.EnterInputDesktop();
-                Log.Debug($"Ввод на рабочий стол «{input.Name}» (текущий поток: «{threadDesktop}»).",
-                    nameof(InputInjector));
-            }
-
-            lock (_gate)
-            {
-                _buffer.Clear();
-                foreach (var record in records)
-                {
-                    Append(record, sourceRect);
-                }
-
-                if (_buffer.Count == 0)
-                {
-                    return true;
-                }
-
-                var sent = User32.SendInput((uint)_buffer.Count, _buffer.ToArray(), Marshal.SizeOf<INPUT>());
-
-                // Если после переключения ввод всё равно не приняли — повторяем на исходном
-                // рабочем столе: лучше отправить без переключения, чем не отправить вовсе.
-                if (sent == 0 && scope is not null)
-                {
-                    Log.Debug("SendInput на переключённом рабочем столе отклонён — повторяю без переключения.",
-                        nameof(InputInjector));
-                    scope.Dispose();
-                    scope = null;
-                    sent = User32.SendInput((uint)_buffer.Count, _buffer.ToArray(), Marshal.SizeOf<INPUT>());
-                }
-
-                if (sent == 0)
-                {
-                    LastError = $"SendInput не отправил ни одного события (код {Marshal.GetLastWin32Error()}). " +
-                                "Обычно это значит, что процесс не находится на активном рабочем столе.";
-                    EventsFailed += records.Count;
-                    error = LastError;
-                    return false;
-                }
-
-                EventsInjected += sent;
-                if (sent < _buffer.Count)
-                {
-                    LastError = $"SendInput отправил {sent} из {_buffer.Count} событий.";
-                }
-                else
-                {
-                    LastError = null;
-                }
-
-                // Диагностика: по этому журналу видно, дошёл ли ввод до машины и что именно
-                // было инжектировано (полезно, когда «мышь не реагирует»).
-                Log.Debug($"Внедрено событий: {sent} ({DescribeRecords(records)}), " +
-                          $"область {sourceRect.Width}x{sourceRect.Height}", nameof(InputInjector));
-
-                return true;
-            }
+                var sent = InjectOnThread(records, sourceRect, out var failure);
+                return (sent, failure);
+            });
+            error = reason;
+            return ok;
         }
         catch (Exception ex)
         {
@@ -110,9 +58,53 @@ public sealed class InputInjector
             Log.Warn($"Ошибка внедрения ввода: {ex.Message}", nameof(InputInjector));
             return false;
         }
-        finally
+    }
+
+    /// <summary>Внедрение на потоке, привязанном к нужному рабочему столу.</summary>
+    private bool InjectOnThread(List<InputRecord> records, System.Drawing.Rectangle sourceRect, out string error)
+    {
+        error = string.Empty;
+        lock (_gate)
         {
-            scope?.Dispose();
+            _buffer.Clear();
+            foreach (var record in records)
+            {
+                Append(record, sourceRect);
+            }
+
+            if (_buffer.Count == 0)
+            {
+                return true;
+            }
+
+            var sent = User32.SendInput((uint)_buffer.Count, _buffer.ToArray(), Marshal.SizeOf<INPUT>());
+            if (sent == 0)
+            {
+                var code = Marshal.GetLastWin32Error();
+                LastError = $"SendInput не отправил ни одного события (код {code}), рабочий стол " +
+                            $"«{_thread.DesktopName}».";
+                EventsFailed += records.Count;
+                error = LastError;
+                Log.Warn(LastError, nameof(InputInjector));
+                return false;
+            }
+
+            EventsInjected += sent;
+            if (sent < _buffer.Count)
+            {
+                LastError = $"SendInput отправил {sent} из {_buffer.Count} событий.";
+            }
+            else
+            {
+                LastError = null;
+            }
+
+            // Диагностика: по этому журналу видно, дошёл ли ввод до машины и что именно было
+            // инжектировано (полезно, когда «мышь не реагирует»).
+            Log.Debug($"Внедрено событий: {sent} ({DescribeRecords(records)}), " +
+                      $"рабочий стол «{_thread.DesktopName}», область {sourceRect.Width}x{sourceRect.Height}",
+                nameof(InputInjector));
+            return true;
         }
     }
 

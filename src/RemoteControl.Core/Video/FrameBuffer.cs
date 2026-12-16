@@ -151,7 +151,7 @@ public sealed class ScreenGrabber : IDisposable
     /// с рабочего стола пользователя, а на время UAC картинка остаётся прежней.
     /// </param>
     public bool Capture(Rectangle source, double scale, bool drawCursor, out bool geometryChanged,
-        out string error, bool allowSecureDesktop = true)
+        out string error, bool allowSecureDesktop = true, bool attachDesktop = true)
     {
         error = string.Empty;
         geometryChanged = false;
@@ -179,14 +179,18 @@ public sealed class ScreenGrabber : IDisposable
             geometryChanged = true;
         }
 
-        // На защищённый рабочий стол переключаемся только если это разрешено настройкой:
-        // экран входа и UAC показываются клиенту осознанно, а не всегда.
-        using var desktop = allowSecureDesktop ? DesktopAccess.Scope.EnterInputDesktop() : null;
+        // Вызывающий может сам держать поток на нужном рабочем столе (см. DesktopAttachedThread):
+        // тогда переключать здесь нечего, и повторный SetThreadDesktop только мешает.
+        using var desktop = attachDesktop && allowSecureDesktop
+            ? DesktopAccess.Scope.EnterInputDesktop()
+            : null;
         var input = DesktopAccess.QueryInputDesktop();
-        LastDesktopName = desktop?.Name ?? DesktopAccess.GetThreadDesktopName();
+        LastDesktopName = attachDesktop
+            ? desktop?.Name ?? DesktopAccess.GetThreadDesktopName()
+            : input.Opened ? input.Name : DesktopAccess.GetThreadDesktopName();
 
         // Запрещённый защищённый стол: сообщаем честно, с какого рабочего стола снимаем кадр.
-        // Картинку при этом не подменяем — она остаётся прежней, пока UAC не закроется.
+        // Картинку не подменяем — она остаётся прежней, пока UAC не закроется.
         LastWasSecureDesktop =
             allowSecureDesktop && (desktop is { IsSecure: true } || DesktopAccess.IsSecureName(LastDesktopName));
 
