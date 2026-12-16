@@ -36,7 +36,9 @@ public partial class App : Application
 
         // Обычный запуск: оболочка со списком подключений и вкладками текущих.
         ShutdownMode = ShutdownMode.OnMainWindowClose;
-        var shellWindow = new ShellWindow();
+        // Композиционный корень: зависимости собираются здесь и раздаются окнам.
+        var services = new ClientServices();
+        var shellWindow = new ShellWindow(services);
         MainWindow = shellWindow;
         shellWindow.Show();
 

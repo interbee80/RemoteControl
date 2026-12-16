@@ -13,13 +13,13 @@ namespace RemoteControl.Client.Services;
 /// форматом команды. Держать такое в модели подключения значило бы научить её протоколу, а в
 /// команде — знание про хранение паролей и ключей.
 /// </remarks>
-public static class LoginCommandFactory
+public sealed class LoginCommandFactory : ILoginCommandFactory
 {
     /// <summary>
     /// Собирает команду входа. Возвращает <c>null</c> с причиной, если данных не хватает или
     /// файл-ключ в списке подключений испорчен.
     /// </summary>
-    public static LoginCommand? TryCreate(SavedConnection connection, out string error)
+    public LoginCommand? TryCreate(SavedConnection connection, out string error)
     {
         ArgumentNullException.ThrowIfNull(connection);
         error = string.Empty;
@@ -69,7 +69,10 @@ public static class LoginCommandFactory
     }
 
     /// <summary>Подпись способа входа для журнала и строки состояния.</summary>
-    public static string Describe(LoginType loginType) => loginType switch
+    public string Describe(LoginType loginType) => DescribeForLog(loginType);
+
+    /// <summary>Подпись способа входа без создания фабрики — для журнала в моделях.</summary>
+    public static string DescribeForLog(LoginType loginType) => loginType switch
     {
         LoginType.ServerPassword => "по паролю сервера",
         LoginType.WindowsAccount => "по учётной записи ПК",

@@ -26,8 +26,12 @@ public sealed class ServerUpdater
     private readonly V2ViewSession _session;
     private readonly Action<string>? _progress;
 
-    public ServerUpdater(V2ViewSession session, Action<string>? progress = null)
+    private readonly IEmbeddedUpdatePackage _package;
+
+    public ServerUpdater(V2ViewSession session, Action<string>? progress = null,
+        IEmbeddedUpdatePackage? package = null)
     {
+        _package = package ?? new EmbeddedUpdatePackage();
         _session = session;
         _progress = progress;
     }
@@ -38,7 +42,7 @@ public sealed class ServerUpdater
     public async Task<(bool Success, string Message)> SendEmbeddedPackageAsync(
         CancellationToken cancellationToken)
     {
-        if (!EmbeddedUpdatePackage.TryGet(out var package, out var manifest) || manifest is null)
+        if (!_package.TryGet(out var package, out var manifest) || manifest is null)
         {
             return (false, "встроенного пакета обновления нет: клиент собран без него");
         }
@@ -96,8 +100,7 @@ public sealed class ServerUpdater
     }
 
     /// <summary>Версия встроенного пакета — для строки состояния до отправки.</summary>
-    public static string? EmbeddedVersion
-        => EmbeddedUpdatePackage.TryGet(out _, out var manifest) ? manifest?.Version : null;
+    public string? EmbeddedVersion => _package.Version;
 
     /// <summary>Версия самого клиента — чтобы сравнить с установленной на сервере.</summary>
     public static string ClientVersion => BuildVersion.Current;

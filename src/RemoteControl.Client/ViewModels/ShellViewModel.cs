@@ -28,8 +28,13 @@ public sealed class ShellViewModel : ObservableObject
     private string _status = "Готово";
     private bool _isConnecting;
 
-    public ShellViewModel()
+    private readonly ILoginCommandFactory _loginCommandFactory;
+    private readonly IEmbeddedUpdatePackage _updatePackage;
+
+    public ShellViewModel(ILoginCommandFactory loginCommandFactory, IEmbeddedUpdatePackage updatePackage)
     {
+        _loginCommandFactory = loginCommandFactory ?? throw new ArgumentNullException(nameof(loginCommandFactory));
+        _updatePackage = updatePackage ?? throw new ArgumentNullException(nameof(updatePackage));
         // Сначала команды, потом выделение: сеттер выделения пересчитывает доступность команд.
         ConnectCommand = new RelayCommand(_ => _ = ConnectAsync(), _ => CanConnect);
         AddCommand = new RelayCommand(_ => AddConnection());
@@ -149,7 +154,7 @@ public sealed class ShellViewModel : ObservableObject
 
         // Способ входа выбирает оператор в параметрах подключения: пароль сервера, учётная
         // запись ПК или файл-ключ. Команду собирает отдельное место, модель протокола не знает.
-        var login = LoginCommandFactory.TryCreate(target, out var loginError);
+        var login = _loginCommandFactory.TryCreate(target, out var loginError);
         if (login is null)
         {
             Status = $"Нет данных для входа: {loginError}.";
@@ -158,7 +163,7 @@ public sealed class ShellViewModel : ObservableObject
 
         _isConnecting = true;
         UpdateCommands();
-        Status = $"Подключение к {target.Address} ({LoginCommandFactory.Describe(login.LoginType)})…";
+        Status = $"Подключение к {target.Address} ({_loginCommandFactory.Describe(login.LoginType)})…";
 
         var session = new ActiveSession(target.Host, target.Port, NextTitle(target.Caption))
         {
@@ -373,7 +378,7 @@ public sealed class ShellViewModel : ObservableObject
     /// <summary>Передаёт встроенный пакет на сервер и показывает ход в строке состояния.</summary>
     private async Task SendUpdateAsync(ActiveSession session)
     {
-        var version = ServerUpdater.EmbeddedVersion;
+        var version = _updatePackage.Version;
         Status = version is null
             ? "Обновление недоступно: клиент собран без встроенного пакета."
             : $"Отправляю обновление {version} на {session.Title}…";

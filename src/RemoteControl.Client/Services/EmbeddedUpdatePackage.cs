@@ -14,7 +14,7 @@ namespace RemoteControl.Client.Services;
 /// собран без пайпа или упаковка не удалась), клиент молчит, а не падает: обновление сервера —
 /// дополнительная возможность, а не условие подключения.
 /// </remarks>
-public static class EmbeddedUpdatePackage
+public sealed class EmbeddedUpdatePackage : IEmbeddedUpdatePackage
 {
     /// <summary>Имя встроенного ресурса.</summary>
     public const string ResourceName = "RemoteControl.Server.Update.zip";
@@ -23,7 +23,7 @@ public static class EmbeddedUpdatePackage
     /// Достаёт пакет и читает его манифест. Возвращает <c>false</c>, если пакета нет или он
     /// испорчен.
     /// </summary>
-    public static bool TryGet(out byte[] package, out UpdateManifest? manifest)
+    public bool TryGet(out byte[] package, out UpdateManifest? manifest)
     {
         package = [];
         manifest = null;
@@ -56,4 +56,7 @@ public static class EmbeddedUpdatePackage
             return false;
         }
     }
+
+    /// <inheritdoc />
+    public string? Version => TryGet(out _, out var manifest) ? manifest?.Version : null;
 }

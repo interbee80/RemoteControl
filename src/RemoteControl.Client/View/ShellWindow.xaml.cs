@@ -25,12 +25,15 @@ public partial class ShellWindow : Window
     /// <summary>Сеансы, за снятием захвата которых окно уже следит.</summary>
     private readonly HashSet<ActiveSession> _captureWatched = [];
 
-    public ShellWindow()
+    private readonly ClientServices _services;
+
+    public ShellWindow(ClientServices services)
     {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
         InitializeComponent();
         this.Ext();
 
-        _viewModel = new ShellViewModel
+        _viewModel = new ShellViewModel(services.LoginCommandFactory, services.UpdatePackage)
         {
             // Модель просит параметры — окно показывает диалог: модель остаётся без окон.
             RequestConnectionEdit = existing => ConnectionEditorWindow.Show(this, existing),
@@ -39,10 +42,10 @@ public partial class ShellWindow : Window
         DataContext = _viewModel;
 
         // Смена вкладки, уход окна в фон и закрытие — курсор освобождается вместе с захватом.
-        Deactivated += (_, _) => MouseClip.Release();
+        Deactivated += (_, _) => _services.MouseClip.Release();
         Closed += async (_, _) =>
         {
-            MouseClip.Release();
+            _services.MouseClip.Release();
             await _viewModel.ShutdownAsync();
         };
     }
@@ -62,7 +65,7 @@ public partial class ShellWindow : Window
         if (sender is Image { DataContext: ActiveSession session })
         {
             session.ReleaseKeyboard();
-            MouseClip.Release();
+            _services.MouseClip.Release();
         }
     }
 
@@ -103,7 +106,7 @@ public partial class ShellWindow : Window
         // локальных окнах, и «перетаскивание» на удалённой машине обрывается.
         if (session.KeyboardCaptured)
         {
-            MouseClip.Clip(image);
+            _services.MouseClip.Clip(image);
         }
 
         // Выход по Ctrl+Alt+Shift+Q снимает захват у сеанса, а курсор отпускает окно: следим
@@ -114,7 +117,7 @@ public partial class ShellWindow : Window
             {
                 if (!captured)
                 {
-                    MouseClip.Release();
+                    _services.MouseClip.Release();
                 }
             };
         }

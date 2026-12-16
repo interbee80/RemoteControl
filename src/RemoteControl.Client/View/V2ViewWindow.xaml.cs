@@ -32,8 +32,11 @@ public partial class V2ViewWindow : Window
     private bool _connecting;
     private readonly KeyboardCapture _keyboard = new();
 
-    private V2ViewWindow(string host, int port, string password)
+    private readonly ClientServices _services;
+
+    private V2ViewWindow(ClientServices services, string host, int port, string password)
     {
+        _services = services;
         InitializeComponent();
         this.Ext();
 
@@ -70,7 +73,7 @@ public partial class V2ViewWindow : Window
         {
             _timer.Stop();
             _keyboard.Dispose();
-            MouseClip.Release();
+            _services.MouseClip.Release();
             await ShutdownSessionAsync();
         };
     }
@@ -100,8 +103,9 @@ public partial class V2ViewWindow : Window
     }
 
     /// <summary>Создаёт окно: пустые адрес и пароль означают «спросить у пользователя».</summary>
-    public static V2ViewWindow Create(string? host = null, int port = 0, string? password = null)
-        => new(host ?? string.Empty, port, password ?? string.Empty);
+    public static V2ViewWindow Create(string? host = null, int port = 0, string? password = null,
+        ClientServices? services = null)
+        => new(services ?? new ClientServices(), host ?? string.Empty, port, password ?? string.Empty);
 
 
     private async void OnConnectClick(object sender, RoutedEventArgs e) => await ConnectAsync();
@@ -171,7 +175,7 @@ public partial class V2ViewWindow : Window
     private void OnScreenLostFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         _keyboard.Disable();
-        MouseClip.Release();
+        _services.MouseClip.Release();
     }
 
     private void OnScreenMouseMove(object sender, MouseEventArgs e)
@@ -195,7 +199,7 @@ public partial class V2ViewWindow : Window
         _keyboard.Enable();
         if (_keyboard.IsEnabled)
         {
-            MouseClip.Clip(ScreenImage);
+            _services.MouseClip.Clip(ScreenImage);
         }
         e.Handled = true;
     }

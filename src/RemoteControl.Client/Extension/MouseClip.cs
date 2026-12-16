@@ -12,12 +12,13 @@ namespace RemoteControl.Client.Extension;
 /// <remarks>
 /// Так же ведёт себя RDP: пока управление у удалённой машины, указатель не уходит за пределы
 /// картинки, и его нельзя «потерять» на локальных окнах. Курсор один на всю систему, поэтому
-/// класс статический: держать его может только один сеанс, и снимается он всегда одним вызовом.
+/// захват должен быть один на приложение — это и обеспечивает внедрение: экземпляр создаётся в
+/// композиционном корне и передаётся окнам, а не берётся из статики.
 /// </remarks>
-public static class MouseClip
+public sealed class MouseClip : IMouseClip
 {
     /// <summary>Запирает курсор в пределах области изображения.</summary>
-    public static void Clip(Image host)
+    public void Clip(Image host)
     {
         if (!TryGetScreenBounds(host, out var left, out var top, out var right, out var bottom))
         {
@@ -32,7 +33,7 @@ public static class MouseClip
     }
 
     /// <summary>Освобождает курсор.</summary>
-    public static void Release() => ClipCursor(IntPtr.Zero);
+    public void Release() => ClipCursor(IntPtr.Zero);
 
     /// <summary>
     /// Прямоугольник изображения в экранных пикселях. Учитывает масштаб экрана: WPF живёт в

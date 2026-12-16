@@ -12,7 +12,7 @@ public static class WindowChromeExtensions
     /// <summary>Включает тёмный заголовок окна и возвращает это же окно.</summary>
     public static T Ext<T>(this T window) where T : Window
     {
-        WindowChrome.UseDarkTitleBar(window);
+        window.UseDarkTitleBar();
         return window;
     }
 }
