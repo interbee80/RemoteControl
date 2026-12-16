@@ -197,8 +197,19 @@ public static class DesktopAccess
         error = string.Empty;
         try
         {
+            // Политика: при нулевом SoftwareSASGeneration вызов молча ничего не делает, и снаружи
+            // это выглядит как «отправлено, но экрана безопасности нет». Проверяем заранее.
+            var policy = Core.Security.SasPolicy.Read();
+            if (policy == 0)
+            {
+                error = Core.Security.SasPolicy.Explain(0);
+                Log.Warn($"SendSAS не выполнен: {error}", nameof(DesktopRights));
+                return false;
+            }
+
             SasApi.SendSAS(false);
-            Log.Info("SendSAS: запрос Ctrl+Alt+Del отправлен", nameof(DesktopRights));
+            Log.Info($"SendSAS: запрос Ctrl+Alt+Del отправлен ({Core.Security.SasPolicy.Explain(policy)})",
+                nameof(DesktopRights));
             return true;
         }
         catch (DllNotFoundException)

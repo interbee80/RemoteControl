@@ -94,6 +94,12 @@ public static class V2Installer
             return 8;
         }
 
+        // Программный Ctrl+Alt+Del Windows выполняет только при ненулевой политике
+        // SoftwareSASGeneration. Без неё кнопка «Ctrl+Alt+Del» в клиенте молча не работает.
+        Console.WriteLine(Core.Security.SasPolicy.TryEnable(out var sasMessage)
+            ? $"Ctrl+Alt+Del: {sasMessage}"
+            : $"Ctrl+Alt+Del: {sasMessage}");
+
         Console.WriteLine(ServiceInstaller.Start(V2ServiceMode.ServiceName).Message);
 
         Console.WriteLine();

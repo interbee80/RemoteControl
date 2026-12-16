@@ -54,6 +54,7 @@ public static class SelfTest
             ("Служба и сеанс: канал связи работает в обе стороны", TestWorkerChannel),
             ("Защищённый рабочий стол: имена столов, запрет захвата и состояние в кадре", TestSecureDesktopHandling),
             ("Ввод и захват: поток, привязанный к входному рабочему столу", TestDesktopAttachedWiring),
+            ("Политика Ctrl+Alt+Del: значение SoftwareSASGeneration", TestSasPolicy),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -889,6 +890,28 @@ public static class SelfTest
             return true;
         }
     }
+    /// <summary>
+    /// Политика программного Ctrl+Alt+Del: при нуле Windows молча игнорирует SendSAS, и кнопка в
+    /// клиенте «отправляется», но ничего не происходит. Проверяется чтение политики и текст
+    /// объяснения, по которому видно причину.
+    /// </summary>
+    private static bool TestSasPolicy()
+    {
+        var value = Core.Security.SasPolicy.Read();
+        Assert(value >= 0, $"значение политики SAS отрицательное: {value}");
+
+        var explanation = Core.Security.SasPolicy.Explain(value);
+        Assert(explanation.Length > 0, "политика SAS не объясняется словами");
+        if (value == 0)
+        {
+            Assert(explanation.Contains("SoftwareSASGeneration"),
+                "объяснение запрета SAS не называет параметр, который надо исправить");
+        }
+
+        Console.WriteLine($"          SoftwareSASGeneration = {value}: {explanation}");
+        return true;
+    }
+
     private static bool TestSessions()
     {
         var sessions = Core.Win32.SessionHelper.EnumerateSessions();
