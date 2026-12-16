@@ -502,6 +502,36 @@ Windows выполняет `SendSAS` **вхолостую**, не бросая �
 (защищённый стол); чтобы переключить раскладку удалённой машины, комбинация должна дойти до неё —
 это отдельное решение, пока не делаем.
 
+### Задача: удаление протокола v1 (пошаговый план)
+
+Решение владельца проекта: v1 удаляется целиком. Звук и сведения об устройствах сохраняются вне
+сборки — это очереди 4 и 2.
+
+Сделано: `ScreenInfo`/`MonitorInfo` вынесены из описания v1 в видеоподсистему (`Core/Video`) —
+без этого удаление было невозможно, на них держались захват экрана и описание экрана в v2.
+
+Проверено на практике, что мешает и в каком порядке идти:
+
+1. **Переключить потребителей** на новые `ScreenInfo`/`MonitorInfo` (`ScreenInfoProvider`) и убрать
+   `using Core.Protocol.V1` из `InputInjector`, `LowLevelInputHook`, `ModifierState`,
+   `WindowMessageInput` — типы ввода уже живут в `Core/Input`, `using` был лишним.
+2. **Изолировать**: `Core/Audio/*` и `AudioModels` → `legacy/audio/`; `Core/Devices/*` и
+   `DeviceModels` → `legacy/devices/`.
+3. **Удалить**: `Core/Protocol/V1/*`, v1-обнаружение (`Core/Discovery/Discovery*.cs`),
+   `RcTransport`, `AuthPolicy`, `VideoAssembler`, `VideoFrameProducer`, `ScreenCaptureService`,
+   `Server/Legacy/*`, `Install/{Installer,SetupMenu,AntivirusSupport}.cs`, `Config/ServerConfig.cs`,
+   `Service/AgentSupervisor.cs`.
+4. **Вырезать v1-блок из `Program.cs`** (~180 строк: консоль, агент, установка, меню, служба v1,
+   `RunDiscover` на v1-сканнере) и убрать `LegacyProtocolEnabled`/`IsLegacyMode`/`--discover`.
+   Это единственное место, где правка не механическая: методы связаны через `ServerState`.
+5. **Самотесты**: убрать проверки v1 (`MessageChannel`, `RcTransport`, шифрование v1 и т. п.),
+   оставив v2-проверки и их число растущим.
+6. **Документация**: `AGENTS.md` (раздел про два протокола), `ARCHITECTURE`, `PROTOCOL`, `TODO` —
+   записать, что v1 удалён, а `docs/legacy/PROTOCOL-v1.md` остаётся историческим описанием.
+
+Важно: `UpdatePackage` НЕ v1 — им пользуется координатор обновления v2 (`MaxPackageBytes`,
+`IsNewer`, `Sha256File`). Его нужно оставить, отвязав от `RcJson` v1 (свои настройки JSON).
+
 ## Протокол обмена v2: начало положено, остальное ждёт требований
 
 Обмен по сети переписывается заново: старый протокол (v1) отложен в
