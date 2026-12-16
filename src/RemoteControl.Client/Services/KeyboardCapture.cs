@@ -217,7 +217,24 @@ public sealed class KeyboardCapture : IDisposable
             var layout = Core.Win32.User32.GetKeyboardLayout(0);
             var count = Core.Win32.User32.ToUnicodeEx(virtualKey, scanCode, state, buffer, buffer.Length, 0,
                 layout);
-            return count == 1 && buffer[0] >= ' ' ? buffer[0] : (ushort)0;
+            if (count != 1 || buffer[0] < ' ')
+            {
+                return 0;
+            }
+
+            // При зажатом Shift (или включённом Caps) отправляем ИНВЕРС регистра: удалённая
+            // сторона сама применяет сдвиг к символу, и без инверсии заглавные приходили
+            // строчными. Вся эта логика — только здесь, на сервере её нет.
+            var shiftActive = (state[0x10] & 0x80) != 0 || (state[0xA0] & 0x80) != 0 ||
+                              (state[0xA1] & 0x80) != 0 || (state[0x14] & 0x01) != 0;
+            if (shiftActive && char.IsLetter(buffer[0]))
+            {
+                buffer[0] = char.IsUpper(buffer[0])
+                    ? char.ToLowerInvariant(buffer[0])
+                    : char.ToUpperInvariant(buffer[0]);
+            }
+
+            return buffer[0];
         }
         catch (Exception ex)
         {
