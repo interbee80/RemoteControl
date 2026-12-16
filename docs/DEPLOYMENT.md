@@ -507,6 +507,29 @@ sc.exe qc RemoteControl     # START_TYPE должен быть AUTO_START, бе�
 sc.exe config RemoteControl start= auto
 ```
 
+### 9.3.3. Ctrl+Alt+Del: почему кнопка может не работать
+
+Windows выполняет программный Ctrl+Alt+Del (`SendSAS`) только при ненулевом значении политики:
+
+```
+HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\SoftwareSASGeneration
+0 (или нет) — запрещено;  1 — приложениям в сеансе;  2 — службам;  3 — и тем, и другим
+```
+
+По умолчанию значение не задано (0), и тогда `SendSAS` **молча ничего не делает** — без ошибки.
+Наш установщик политику не меняет: это ослабляет защиту машины, решение администратора. Сервер
+сообщает причину в журнал и в строку состояния клиента, поэтому «нажал и ничего» больше не
+выглядит загадкой.
+
+Включить, если нужно:
+
+```powershell
+New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' `
+  -Name SoftwareSASGeneration -Value 3 -PropertyType DWord -Force
+```
+
+Действует сразу, перезагрузка не нужна.
+
 ### 9.3.2. Если что-то не работает: что прислать
 
 Быстрый способ разобраться без переписки: собрать журналы одним файлом.

@@ -791,7 +791,7 @@ public static class SelfTest
         Assert(BaseCommandData.TryDecode<KeyCommand>(commandWithText.GenerateData(), out var decodedKey, out _) &&
                decodedKey is not null,
             "команда клавиши с символом не кодируется");
-        Assert(decodedKey.TextChar == 'Я', $"после кодирования символ стал {decodedKey.TextChar}");
+        Assert(decodedKey!.TextChar == 'Я', $"после кодирования символ стал {decodedKey.TextChar}");
         // Доставка сообщениями окну: на обычном рабочем столе тоже должна работать, иначе
         // запасной путь для защищённого стола нечем проверить.
         var byMessages = Core.Input.WindowMessageInput.TrySend(new List<Core.Input.InputRecord>
