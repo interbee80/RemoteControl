@@ -101,7 +101,14 @@ public sealed class DesktopAttachedThread : IDisposable
     }
 
     /// <summary>Выполняет функцию на привязанном потоке и возвращает её результат.</summary>
-    public T Run<T>(Func<T> work)
+    public T Run<T>(Func<T> work) => Run(work, Timeout.InfiniteTimeSpan);
+
+    /// <summary>
+    /// То же с ограничением ожидания: если поток занят дольше (например, завис на привязке к
+    /// рабочему столу), вызывающий не блокируется навсегда — иначе встал бы поток приёма команд,
+    /// а по сторожу простоя закрылся бы весь сеанс.
+    /// </summary>
+    public T Run<T>(Func<T> work, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(work);
         if (_disposed)
@@ -138,7 +145,13 @@ public sealed class DesktopAttachedThread : IDisposable
             };
 
             _signal.Set();
-            done.Wait();
+            var timeoutMs = timeout == Timeout.InfiniteTimeSpan ? Timeout.Infinite : (int)timeout.TotalMilliseconds;
+            if (!done.Wait(timeoutMs) && timeoutMs != Timeout.Infinite)
+            {
+                LastAttachError = $"поток занят дольше {timeout.TotalSeconds:F0} с (привязка к рабочему столу)";
+                throw new TimeoutException(LastAttachError);
+            }
+
             if (failure is not null)
             {
                 throw failure;
@@ -224,8 +237,20 @@ public sealed class DesktopAttachedThread : IDisposable
 
         if (!input.Opened)
         {
-            // Стол прочитать не удалось — остаёмся как есть: работа пойдёт на текущий стол потока.
+            // Входной стол прочитать не удалось (бывает в момент смены стола, когда прежний уже
+            // не активен). Это не повод работать на мёртвом столе: пробуем вернуться на обычный —
+            // иначе и захват, и ввод продолжают биться в «отказано в доступе» (код 5).
             LastAttachError = "входной рабочий стол не открылся";
+            var fallback = User32.OpenDesktop(DesktopAccess.DefaultDesktop, 0, false,
+                DesktopAccess.DesktopRights);
+            if (fallback == IntPtr.Zero)
+            {
+                WarnOnce($"Входной рабочий стол не открылся, и обычный тоже " +
+                         $"({Marshal.GetLastWin32Error()}) — остаёмся на «{DesktopAccess.GetThreadDesktopName()}».");
+                return;
+            }
+
+            Attach(fallback, DesktopAccess.DefaultDesktop, isSecure: false, isDefault: true);
             return;
         }
 
@@ -254,34 +279,40 @@ public sealed class DesktopAttachedThread : IDisposable
                 return;
             }
 
-            if (!User32.SetThreadDesktop(opened))
-            {
-                var code = Marshal.GetLastWin32Error();
-                LastAttachError = $"SetThreadDesktop({input.Name}): {code}";
-                User32.CloseDesktop(opened);
-                WarnOnce($"Не удалось привязать поток к столу «{input.Name}» (код {code}), " +
-                         $"поток остаётся на «{DesktopAccess.GetThreadDesktopName()}».");
-                return;
-            }
+            Attach(opened, input.Name, input.IsSecure, input.IsDefault);
+        }
+    }
 
-            if (_desktop != IntPtr.Zero)
-            {
-                // Прежний стол закрываем только после успешной привязки к новому.
-                User32.CloseDesktop(_desktop);
-            }
+    /// <summary>Привязывает поток к открытому рабочему столу и запоминает его.</summary>
+    private void Attach(IntPtr opened, string name, bool isSecure, bool isDefault)
+    {
+        if (!User32.SetThreadDesktop(opened))
+        {
+            var code = Marshal.GetLastWin32Error();
+            LastAttachError = $"SetThreadDesktop({name}): {code}";
+            User32.CloseDesktop(opened);
+            WarnOnce($"Не удалось привязать поток к столу «{name}» (код {code}), " +
+                     $"поток остаётся на «{DesktopAccess.GetThreadDesktopName()}».");
+            return;
+        }
 
-            _desktop = opened;
-            _desktopName = input.Name;
-            Switches++;
-            LastAttachError = null;
-            _warnedAttachFailure = false;
+        if (_desktop != IntPtr.Zero)
+        {
+            // Прежний стол закрываем только после успешной привязки к новому.
+            User32.CloseDesktop(_desktop);
+        }
 
-            if (!input.IsDefault)
-            {
-                // Видно при обычном уровне журнала: работа ушла на защищённый рабочий стол.
-                Log.Info($"Рабочий стол «{input.Name}»{(input.IsSecure ? " (защищённый)" : string.Empty)}: " +
-                         "поток переключён", nameof(DesktopAttachedThread));
-            }
+        _desktop = opened;
+        _desktopName = name;
+        Switches++;
+        LastAttachError = null;
+        _warnedAttachFailure = false;
+
+        if (!isDefault)
+        {
+            // Видно при обычном уровне журнала: работа ушла на защищённый рабочий стол.
+            Log.Info($"Рабочий стол «{name}»{(isSecure ? " (защищённый)" : string.Empty)}: " +
+                     "поток переключён", nameof(DesktopAttachedThread));
         }
     }
 

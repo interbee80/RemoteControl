@@ -453,7 +453,12 @@ public sealed class V2ScreenSession : IAsyncDisposable
                 return;
             }
 
-            if (DateTime.UtcNow - _protocol.LastReceivedUtc <= TimeSpan.FromSeconds(IdleTimeoutSeconds))
+            // Живой поток кадров тоже признак жизни: клиент может не успевать слать пинг
+            // (например, заблокирован отрисовкой), но видео при этом идёт — рвать сеанс нельзя.
+            var framesRecent = _pump is not null && _pump.LastFrameSentUtc is { } sent &&
+                               DateTime.UtcNow - sent <= TimeSpan.FromSeconds(IdleTimeoutSeconds);
+            if (framesRecent ||
+                DateTime.UtcNow - _protocol.LastReceivedUtc <= TimeSpan.FromSeconds(IdleTimeoutSeconds))
             {
                 continue;
             }

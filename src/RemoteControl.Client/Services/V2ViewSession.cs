@@ -218,8 +218,9 @@ public sealed class V2ViewSession : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                Log.Warn($"Пинг не отправлен: {ex.Message}", nameof(V2ViewSession));
-                return;
+                // Не сдаёмся после первой ошибки: если пинг перестанет ходить, сервер закроет
+                // сеанс по сторожу простоя, и у клиента «замирает картинка» и рвётся связь.
+                Log.Warn($"Пинг не отправлен: {ex.Message} — повторю через 10 с", nameof(V2ViewSession));
             }
         }
     }

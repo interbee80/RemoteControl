@@ -66,6 +66,9 @@ public sealed class ScreenStreamPump : IDisposable
     /// <summary>Сколько раз кадр не отправлялся, потому что изменений не было.</summary>
     public int FramesSkipped { get; private set; }
 
+    /// <summary>Когда отправлен последний кадр (UTC) — по нему сторож сеанса видит, что поток жив.</summary>
+    public DateTime? LastFrameSentUtc { get; private set; }
+
     /// <summary>Меняет частоту кадров и качество на ходу (после <c>ConfigSet</c>).</summary>
     public void ApplySettings(VideoEncoderSettings settings, int frameRate)
     {
@@ -182,6 +185,7 @@ public sealed class ScreenStreamPump : IDisposable
                 await VideoFrameSender.SendAsync(_protocol, encoded, cancellationToken).ConfigureAwait(false);
                 FramesSent++;
                 BytesSent += encoded.TotalBytes;
+                LastFrameSentUtc = DateTime.UtcNow;
             }
         }
         catch (OperationCanceledException)

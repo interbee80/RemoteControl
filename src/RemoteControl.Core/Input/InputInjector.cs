@@ -52,7 +52,7 @@ public sealed class InputInjector
             {
                 var sent = InjectOnThread(records, sourceRect, out var failure);
                 return (sent, failure);
-            });
+            }, TimeSpan.FromSeconds(3));
             error = reason;
             return ok;
         }
