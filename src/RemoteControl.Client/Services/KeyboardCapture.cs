@@ -29,6 +29,12 @@ public sealed class KeyboardCapture : IDisposable
     private bool _alt;
     private bool _shift;
 
+    /// <summary>
+    /// Caps Lock включён. Ведём сами: GetKeyState/GetAsyncKeyState при подавленных клавишах
+    /// отвечают неверно, а наш поток событий хука — упорядочен и полон.
+    /// </summary>
+    private bool _capsLock;
+
     /// <summary>Клавиша отправлена на сервер: (виртуальный код, скан-код, действие, extended, system).</summary>
     public event Action<KeyCommand>? KeySent;
 
@@ -50,6 +56,7 @@ public sealed class KeyboardCapture : IDisposable
     private const int VirtualShift = 0x10;
     private const int VirtualQ = 0x51;
     private const int VirtualEnd = 0x23;
+    private const int VirtualCapsLock = 0x14;
 
     /// <summary>Захват включён.</summary>
     public bool IsEnabled => _enabled;
@@ -119,6 +126,7 @@ public sealed class KeyboardCapture : IDisposable
         _ctrl = false;
         _alt = false;
         _shift = false;
+        _capsLock = false;
     }
 
     private bool ShouldSuppress(int virtualKey)
@@ -207,36 +215,31 @@ public sealed class KeyboardCapture : IDisposable
     /// Символ, который даёт клавиша при текущем состоянии клавиатуры клиента. Ноль, если клавиша
     /// символа не даёт (навигация, модификатор, F-клавиши).
     /// </summary>
-    private static ushort ToCharacter(ushort virtualKey, ushort scanCode)
+    private ushort ToCharacter(ushort virtualKey, ushort scanCode)
     {
         try
         {
-            // Состояние собираем сами по физическим клавишам: перехват подавляет нажатия
-            // локально, поэтому GetKeyboardState их не видит и Shift считался отпущенным —
-            // именно из-за этого в журнале были строчные буквы при зажатом Shift.
+            // Состояние берём из СВОЕГО учёта модификаторов (см. TrackModifiers). Ни
+            // GetKeyboardState, ни GetAsyncKeyState здесь не годятся: перехват подавляет нажатия
+            // локально, очередь потока их не видит, и состояние отвечало «Shift отпущен» даже
+            // когда он был зажат — из-за этого любые буквы уходили строчными.
             var state = new byte[256];
-            if ((Core.Win32.User32.GetAsyncKeyState(0x10) & 0x8000) != 0 ||
-                (Core.Win32.User32.GetAsyncKeyState(0xA0) & 0x8000) != 0 ||
-                (Core.Win32.User32.GetAsyncKeyState(0xA1) & 0x8000) != 0)
+            if (_shift)
             {
                 state[0x10] = 0x80;
             }
 
-            if ((Core.Win32.User32.GetAsyncKeyState(0x11) & 0x8000) != 0 ||
-                (Core.Win32.User32.GetAsyncKeyState(0xA2) & 0x8000) != 0 ||
-                (Core.Win32.User32.GetAsyncKeyState(0xA3) & 0x8000) != 0)
+            if (_ctrl)
             {
                 state[0x11] = 0x80;
             }
 
-            if ((Core.Win32.User32.GetAsyncKeyState(0x12) & 0x8000) != 0 ||
-                (Core.Win32.User32.GetAsyncKeyState(0xA4) & 0x8000) != 0 ||
-                (Core.Win32.User32.GetAsyncKeyState(0xA5) & 0x8000) != 0)
+            if (_alt)
             {
                 state[0x12] = 0x80;
             }
 
-            if ((Core.Win32.User32.GetKeyState(0x14) & 0x0001) != 0)
+            if (_capsLock)
             {
                 state[0x14] = 0x01;
             }
@@ -287,6 +290,9 @@ public sealed class KeyboardCapture : IDisposable
                 break;
             case VirtualShift:
                 _shift = down;
+                break;
+            case VirtualCapsLock when down:
+                _capsLock = !_capsLock;
                 break;
         }
     }
