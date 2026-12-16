@@ -1075,6 +1075,43 @@ public static class SelfTest
             Assert(fingerprints[0] != fingerprints[1],
                 "две разные сессии получили одинаковый общий секрет");
 
+            // Поток канала: то, что видит протокол, — обычный Stream поверх шифрования.
+            using (var streamClient = new TcpClient())
+            {
+                await streamClient.ConnectAsync(IPAddress.Loopback, port, cts.Token).ConfigureAwait(false);
+                using var streamServer = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
+
+                var serverSessionTask = Core.Security.SecureChannelSession.HandshakeAsync(
+                    streamServer.GetStream(), isServer: true, cancellationToken: cts.Token);
+                var clientSessionTask = Core.Security.SecureChannelSession.HandshakeAsync(
+                    streamClient.GetStream(), isServer: false, cancellationToken: cts.Token);
+                await Task.WhenAll(serverSessionTask, clientSessionTask).ConfigureAwait(false);
+
+                await using var serverSide = new Core.Security.SecureChannelStream(
+                    streamServer.GetStream(), await serverSessionTask.ConfigureAwait(false));
+                await using var clientSide = new Core.Security.SecureChannelStream(
+                    streamClient.GetStream(), await clientSessionTask.ConfigureAwait(false));
+
+                Assert(serverSide.IsAuthenticated, "поток канала не привязан к секрету");
+
+                var payload = new byte[5000];
+                Random.Shared.NextBytes(payload);
+                await clientSide.WriteAsync(payload, cts.Token).ConfigureAwait(false);
+
+                var received = new byte[payload.Length];
+                var total = 0;
+                while (total < received.Length)
+                {
+                    var got = await serverSide.ReadAsync(received.AsMemory(total), cts.Token)
+                        .ConfigureAwait(false);
+                    Assert(got > 0, "поток канала закрылся раньше времени");
+                    total += got;
+                }
+
+                Assert(received.AsSpan().SequenceEqual(payload),
+                    "данные через поток канала пришли искажёнными");
+            }
+
             // Без явного секрета канал обязан привязаться к зашитому ключу сборки.
             using (var defaultClient = new TcpClient())
             {
