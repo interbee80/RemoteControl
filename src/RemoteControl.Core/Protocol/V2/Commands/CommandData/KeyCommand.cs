@@ -25,13 +25,14 @@ public sealed class KeyCommand : BaseCommandData
     }
 
     public KeyCommand(ushort virtualKey, ushort scanCode, KeyAction action, bool extended = false,
-        bool system = false)
+        bool system = false, ushort textChar = 0)
     {
         VirtualKey = virtualKey;
         ScanCode = scanCode;
         Action = action;
         Extended = extended;
         System = system;
+        TextChar = textChar;
     }
 
     /// <summary>Виртуальный код клавиши (VK_*).</summary>
@@ -49,6 +50,18 @@ public sealed class KeyCommand : BaseCommandData
     /// <summary>Системная клавиша (Alt, Win): формирует WM_SYSKEYDOWN.</summary>
     public bool System { get; set; }
 
+    /// <summary>
+    /// Готовый символ нажатия, если клавиша его даёт: клиент считает его в своей раскладке с
+    /// учётом Shift/Caps и присылает вместе с нажатием.
+    /// </summary>
+    /// <remarks>
+    /// Нужен для доставки ввода на защищённый рабочий стол сообщениями окна: там нет ни очереди
+    /// ввода, ни состояния клавиатуры, поэтому единственный надёжный источник символа — клиент.
+    /// Раньше символ вычислялся на сервере по пришедшим событиям Shift, и если событие Shift
+    /// терялось (например, правый Shift приходил не тем кодом), заглавные не набирались.
+    /// </remarks>
+    public ushort TextChar { get; set; }
+
     public override CommandType CommandType => CommandType.Key;
 
     /// <summary>Поля в порядке записи.</summary>
@@ -59,6 +72,7 @@ public sealed class KeyCommand : BaseCommandData
         typeof(KeyCommand).GetProperty(nameof(Action)),
         typeof(KeyCommand).GetProperty(nameof(Extended)),
         typeof(KeyCommand).GetProperty(nameof(System)),
+        typeof(KeyCommand).GetProperty(nameof(TextChar)),
     ];
 
     protected override PropertyInfo?[]? Schema => Fields;

@@ -189,8 +189,40 @@ public sealed class KeyboardCapture : IDisposable
                   $"{(info.Item2 ? " extended" : string.Empty)}" +
                   $"{(info.Item3 ? " system" : string.Empty)}", nameof(KeyboardCapture));
 
+        // Символ считаем на клиенте: раскладка и состояние Shift/Caps известны именно здесь.
+        // Сервер использует его для доставки ввода на защищённый рабочий стол, где своего
+        // состояния клавиатуры нет, и заглавные не зависят от того, дошло ли событие Shift.
+        var text = down ? ToCharacter(key, info.Item1) : (ushort)0;
+
         KeySent?.Invoke(new KeyCommand(key, info.Item1,
-            down ? KeyAction.Down : KeyAction.Up, info.Item2, info.Item3));
+            down ? KeyAction.Down : KeyAction.Up, info.Item2, info.Item3, text));
+    }
+
+    /// <summary>
+    /// Символ, который даёт клавиша при текущем состоянии клавиатуры клиента. Ноль, если клавиша
+    /// символа не даёт (навигация, модификатор, F-клавиши).
+    /// </summary>
+    private static ushort ToCharacter(ushort virtualKey, ushort scanCode)
+    {
+        try
+        {
+            var state = new byte[256];
+            if (!Core.Win32.User32.GetKeyboardState(state))
+            {
+                return 0;
+            }
+
+            var buffer = new char[4];
+            var layout = Core.Win32.User32.GetKeyboardLayout(0);
+            var count = Core.Win32.User32.ToUnicodeEx(virtualKey, scanCode, state, buffer, buffer.Length, 0,
+                layout);
+            return count == 1 && buffer[0] >= ' ' ? buffer[0] : (ushort)0;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Символ клавиши не вычислен: {ex.Message}", nameof(KeyboardCapture));
+            return 0;
+        }
     }
 
     /// <summary>Запоминает состояние модификаторов — по ним распознаётся комбинация выхода.</summary>

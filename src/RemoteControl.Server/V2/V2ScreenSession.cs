@@ -380,7 +380,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
                   $"{command.Action}{(command.Extended ? " extended" : string.Empty)}",
             nameof(V2ScreenSession));
 
-        var key = new PressedKey(normalizedVirtualKey, command.ScanCode, command.Extended, command.System);
+        var key = new PressedKey(normalizedVirtualKey, command.ScanCode, command.Extended, command.System,
+            command.TextChar);
         if (command.Action == KeyAction.Down)
         {
             _pressedKeys.Add(key);
@@ -411,7 +412,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         var info = ScreenInfoProvider.Query(captureAllMonitors: true);
         var sourceRect = ScreenInfoProvider.CaptureRectangle(info);
         var record = InputRecord.Key(down ? InputKind.KeyDown : InputKind.KeyUp, key.VirtualKey,
-            key.ScanCode, key.Extended, key.System, Environment.TickCount);
+            key.ScanCode, key.Extended, key.System, Environment.TickCount, key.TextChar);
 
         if (!_injector.Inject([record], sourceRect, out var error))
         {

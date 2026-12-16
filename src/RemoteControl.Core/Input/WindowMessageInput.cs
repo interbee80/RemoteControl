@@ -123,7 +123,11 @@ public static class WindowMessageInput
                 // ТОЛЬКО WM_CHAR с нашим символом: окно, получив ещё и WM_KEYDOWN, переводит
                 // его в символ по своему состоянию клавиатуры, и текст задваивается (или
                 // получается разным при одинаковых нажатиях — «Shift работает непредсказуемо»).
-                var character = modifiers.ToChar((ushort)record.Data1, record.ScanCode, layout);
+                // Символ от клиента точнее: он посчитан в его раскладке с учётом реального
+                // состояния Shift/Caps. Свой расчёт — запасной путь, если клиент старый.
+                var character = record.TextChar > 0
+                    ? record.TextChar
+                    : modifiers.ToChar((ushort)record.Data1, record.ScanCode, layout);
 
                 // Диагностика: видно, что именно ушло по клавише и с каким состоянием
                 // модификаторов. По этой строке понятно, почему не работает Shift.
@@ -149,7 +153,8 @@ public static class WindowMessageInput
             {
                 // Отпускание символьной клавиши окну не нужно: символ уже доставлен WM_CHAR,
                 // а «нажатое состояние» окно берёт из своего учёта, а не из сообщений.
-                if (modifiers.ToChar((ushort)record.Data1, record.ScanCode, layout) > 0)
+                if (record.TextChar > 0 ||
+                    modifiers.ToChar((ushort)record.Data1, record.ScanCode, layout) > 0)
                 {
                     return true;
                 }

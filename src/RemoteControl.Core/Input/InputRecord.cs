@@ -86,7 +86,7 @@ public readonly struct InputRecord
             timestampMs);
 
     public static InputRecord Key(InputKind kind, ushort virtualKey, ushort scanCode, bool extended, bool systemKey,
-        int timestampMs)
+        int timestampMs, ushort textChar = 0)
     {
         var flags = InputFlags.None;
         if (extended)
@@ -99,7 +99,7 @@ public readonly struct InputRecord
             flags |= InputFlags.SystemKey;
         }
 
-        return new InputRecord(kind, flags, 0, 0, (short)virtualKey, scanCode, 0, timestampMs);
+        return new InputRecord(kind, flags, 0, 0, (short)virtualKey, scanCode, textChar, timestampMs);
     }
 
     public static InputRecord Text(ushort utf16Char, int timestampMs)

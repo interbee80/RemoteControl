@@ -241,6 +241,10 @@ public static partial class User32
     public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder className, int maxCount);
 
 
+    /// <summary>Текущее состояние клавиатуры потока: Shift, Ctrl, Alt, Caps — по нему считается символ.</summary>
+    [DllImport(Dll)]
+    public static extern bool GetKeyboardState(byte[] keyboardState);
+
     /// <summary>Загружает раскладку по идентификатору (например, «00000409» — английская США).</summary>
     [DllImport(Dll, CharSet = CharSet.Unicode)]
     public static extern IntPtr LoadKeyboardLayout(string layoutId, uint flags);

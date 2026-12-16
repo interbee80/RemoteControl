@@ -779,6 +779,17 @@ public static class SelfTest
             Environment.TickCount));
         Assert(modifiers.ToChar(0x31, 0x02, usLayout) == '!',
             "Shift+1 не дал «!» в английской раскладке");
+        // Символ из команды клиента доходит до записи ввода: на нём держится доставка ввода
+        // на защищённый стол, где своего состояния клавиатуры нет.
+        var withText = Core.Input.InputRecord.Key(Core.Input.InputKind.KeyDown, 0x10, 0x36, false, false,
+            Environment.TickCount, 'Я');
+        Assert(withText.TextChar == 'Я', $"символ в записи ввода потерян: {withText.TextChar}");
+        var commandWithText = new KeyCommand(0x10, 0x36, KeyAction.Down, false, false, 'Я');
+        Assert(commandWithText.TextChar == 'Я', "символ не сохранился в команде клавиши");
+        Assert(BaseCommandData.TryDecode<KeyCommand>(commandWithText.GenerateData(), out var decodedKey, out _) &&
+               decodedKey is not null,
+            "команда клавиши с символом не кодируется");
+        Assert(decodedKey.TextChar == 'Я', $"после кодирования символ стал {decodedKey.TextChar}");
         // Доставка сообщениями окну: на обычном рабочем столе тоже должна работать, иначе
         // запасной путь для защищённого стола нечем проверить.
         var byMessages = Core.Input.WindowMessageInput.TrySend(new List<Core.Input.InputRecord>
