@@ -47,6 +47,18 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     private WriteableBitmap? _bitmap;
     private long _shownVersion = -1;
     private int _framesShown;
+
+    /// <summary>Последняя версия буфера, которую видел сторож потока видео.</summary>
+    private long _lastSeenVersion = -1;
+
+    /// <summary>Когда последний раз приходил новый кадр — по нему ловится замирание.</summary>
+    private DateTime _lastFrameUtc = DateTime.UtcNow;
+
+    /// <summary>Когда можно снова просить опорный кадр, чтобы не частить.</summary>
+    private DateTime _nextKeyframeRequestUtc;
+
+    /// <summary>О замирании уже сказали в строке состояния.</summary>
+    private bool _stallReported;
     private long _lastMoveSentMs;
 
     /// <summary>Минимальный интервал между перемещениями указателя.</summary>
@@ -550,6 +562,31 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         }
 
         var receiver = session.Receiver;
+
+        // Сторож потока видео. Сервер не присылает кадр, если картинка не изменилась, поэтому
+        // «нет новых кадров» ещё не беда. Но если их нет долго, а картинка при этом застыла
+        // (потеря синхронизации, сбой захвата на защищённом столе), просим опорный кадр —
+        // сервер это умеет, а клиент раньше никогда не просил, и замирание оставалось навсегда.
+        if (receiver.Version != _lastSeenVersion)
+        {
+            _lastSeenVersion = receiver.Version;
+            _lastFrameUtc = DateTime.UtcNow;
+            _stallReported = false;
+        }
+        else if (IsConnected && DateTime.UtcNow - _lastFrameUtc > TimeSpan.FromSeconds(8) &&
+                 DateTime.UtcNow >= _nextKeyframeRequestUtc)
+        {
+            _nextKeyframeRequestUtc = DateTime.UtcNow.AddSeconds(8);
+            _ = session.RequestKeyframeAsync(CancellationToken.None);
+            if (!_stallReported)
+            {
+                _stallReported = true;
+                ShowStatus($"Нет новых кадров {(int)(DateTime.UtcNow - _lastFrameUtc).TotalSeconds} с — " +
+                           "запросил опорный кадр");
+                Log.Info("Поток видео замер — запрошен опорный кадр", nameof(ActiveSession));
+            }
+        }
+
         if (receiver.Width == 0 || receiver.Height == 0)
         {
             return;

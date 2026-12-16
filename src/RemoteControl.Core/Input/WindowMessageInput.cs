@@ -119,27 +119,33 @@ public static class WindowMessageInput
 
             case InputKind.KeyDown:
             {
-                var message = (record.Flags & InputFlags.SystemKey) != 0 ? WM_SYSKEYDOWN : WM_KEYDOWN;
-
-                // wParam для WM_KEYDOWN — виртуальный код клавиши (не скан-код!): по нему окно
-                // узнаёт модификаторы, в том числе Shift, и ведёт своё состояние клавиатуры.
-                var keyParam = new IntPtr(record.Data1);
-                var ok = User32.PostMessage(keyboardWindow, message, keyParam, MakeKeyLParam(record));
-
-                // Текст отдельным сообщением: окно входа и запрос UAC ждут именно WM_CHAR.
-                // Символ считаем сами по состоянию Shift/Caps — сообщения состояние клавиатуры
-                // не меняют, и иначе заглавные и символы верхнего регистра не набираются.
+                // Один источник символа на одну клавишу. Если клавиша даёт символ, отправляем
+                // ТОЛЬКО WM_CHAR с нашим символом: окно, получив ещё и WM_KEYDOWN, переводит
+                // его в символ по своему состоянию клавиатуры, и текст задваивается (или
+                // получается разным при одинаковых нажатиях — «Shift работает непредсказуемо»).
                 var character = modifiers.ToChar((ushort)record.Data1, record.ScanCode, layout);
-                if (ok && character > 0)
+                if (character > 0)
                 {
-                    User32.PostMessage(keyboardWindow, WM_CHAR, new IntPtr(character), MakeKeyLParam(record));
+                    return User32.PostMessage(keyboardWindow, WM_CHAR, new IntPtr(character),
+                        MakeKeyLParam(record));
                 }
 
-                return ok;
+                // Символа нет — это навигация (Tab, Enter, стрелки, Delete, F-клавиши): её окно
+                // понимает только по сообщению клавиши, wParam — виртуальный код.
+                var message = (record.Flags & InputFlags.SystemKey) != 0 ? WM_SYSKEYDOWN : WM_KEYDOWN;
+                return User32.PostMessage(keyboardWindow, message, new IntPtr(record.Data1),
+                    MakeKeyLParam(record));
             }
 
             case InputKind.KeyUp:
             {
+                // Отпускание символьной клавиши окну не нужно: символ уже доставлен WM_CHAR,
+                // а «нажатое состояние» окно берёт из своего учёта, а не из сообщений.
+                if (modifiers.ToChar((ushort)record.Data1, record.ScanCode, layout) > 0)
+                {
+                    return true;
+                }
+
                 var message = (record.Flags & InputFlags.SystemKey) != 0 ? WM_SYSKEYUP : WM_KEYUP;
                 return User32.PostMessage(keyboardWindow, message, new IntPtr(record.Data1), MakeKeyLParam(record));
             }

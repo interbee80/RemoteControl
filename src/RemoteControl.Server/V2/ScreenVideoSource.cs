@@ -41,6 +41,9 @@ public sealed class ScreenVideoSource : IDisposable
     private string? _pendingDesktopName;
     private int _pendingDesktopFrames;
 
+    /// <summary>Сколько кадров подряд снять не удалось — по нему запускается восстановление.</summary>
+    private int _captureFailures;
+
     /// <param name="captureAllMonitors">Захватывать весь виртуальный стол (все мониторы).</param>
     /// <param name="scale">Масштаб изображения (1.0 — без масштабирования).</param>
     /// <param name="drawCursor">Рисовать ли курсор внутри картинки.</param>
@@ -137,8 +140,29 @@ public sealed class ScreenVideoSource : IDisposable
 
         if (!captured)
         {
+            // Сбой захвата на защищённом столе — обычно потеря привязки к рабочему столу.
+            // Восстанавливаемся сами: переоткрываем входной стол со всеми правами. Без этого
+            // картинка у клиента просто замирает, и в журнале нет ни одной причины.
+            _captureFailures++;
+            if (_captureFailures == 3)
+            {
+                Log.Warn($"Захват не удаётся ({error}) — переоткрываю входной рабочий стол",
+                    nameof(ScreenVideoSource));
+                if (_captureThread.TryReattachWithFullAccess(out var attachError))
+                {
+                    _captureFailures = 0;
+                }
+                else
+                {
+                    Log.Warn($"Переоткрыть рабочий стол не удалось: {attachError}",
+                        nameof(ScreenVideoSource));
+                }
+            }
+
             return geometryChanged;
         }
+
+        _captureFailures = 0;
 
         frame = _grabber.Scaled ?? _grabber.Native;
         return geometryChanged;
