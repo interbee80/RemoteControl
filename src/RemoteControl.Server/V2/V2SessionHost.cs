@@ -63,6 +63,15 @@ public static class V2SessionHost
             Log.Warn($"Канал без шифрования: {certificateError}", category: "HOST");
         }
 
+        // Отвечаем на обнаружение рядом с сервером и столько же, сколько он живёт: клиент по
+        // этому ответу показывает «ПК в сети» и версию сервера ещё до входа.
+        using var discovery = new V2DiscoveryResponder(config.Port, config.DiscoveryPort);
+        if (!discovery.Start())
+        {
+            Log.Warn($"Обнаружение не запущено: порт {config.DiscoveryPort} занят — клиент не увидит " +
+                     "этот сервер в списке до подключения.", category: "HOST");
+        }
+
         using var certificateOwner = certificate;
         var server = new V2ScreenServer(IPAddress.Any, config.Port, certificate, config.PasswordHash,
             new VideoEncoderSettings { JpegQuality = config.Quality, KeyFrameIntervalMs = 2000 },

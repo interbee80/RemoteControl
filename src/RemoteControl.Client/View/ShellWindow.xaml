@@ -13,6 +13,7 @@
         <Menu DockPanel.Dock="Top" Style="{StaticResource TopMenu}">
             <MenuItem Header="Подключения">
                 <MenuItem Header="Добавить…" Command="{Binding AddCommand}"/>
+                <MenuItem Header="Найти в сети…" Command="{Binding FindInNetworkCommand}"/>
             </MenuItem>
         </Menu>
 
@@ -47,8 +48,15 @@
                                             <MenuItem Header="Удалить" Click="OnContextDelete"/>
                                         </ContextMenu>
                                     </StackPanel.ContextMenu>
-                                    <Path Style="{StaticResource ConnectionIcon}"/>
-                                    <TextBlock Text="{Binding Caption}" Style="{StaticResource ConnectionCaption}"/>
+                                    <!-- Цвет значка и подписи — состояние ПК: отвечает ли он на
+                                         запрос обнаружения. Подсказка говорит то же словами и версию. -->
+                                    <StackPanel.ToolTip>
+                                        <TextBlock Text="{Binding PresenceText}"/>
+                                    </StackPanel.ToolTip>
+                                    <Path Style="{StaticResource ConnectionIcon}"
+                                          Fill="{Binding Presence, Converter={StaticResource PresenceBrush}}"/>
+                                    <TextBlock Text="{Binding Caption}" Style="{StaticResource ConnectionCaption}"
+                                               Foreground="{Binding Presence, Converter={StaticResource PresenceBrush}}"/>
                                     <TextBlock Text="{Binding Address}" Style="{StaticResource ConnectionAddress}"/>
                                 </StackPanel>
                             </DataTemplate>

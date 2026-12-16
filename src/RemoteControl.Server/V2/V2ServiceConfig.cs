@@ -32,6 +32,12 @@ public sealed class V2ServiceConfig
     /// <summary>Качество JPEG по умолчанию.</summary>
     public int Quality { get; set; } = 70;
 
+    /// <summary>
+    /// UDP-порт обнаружения: на него клиент шлёт «кто здесь сервер» — широковещательно или
+    /// конкретному адресу, чтобы показать в списке подключений, жив ли ПК, и его версию.
+    /// </summary>
+    public int DiscoveryPort { get; set; } = Core.Discovery.V2.DiscoveryWire.DefaultPort;
+
     /// <summary>Файл настроек нового сервера.</summary>
     public static string FilePath => Path.Combine(RcPaths.ServerRoot, "v2.json");
 

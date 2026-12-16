@@ -17,6 +17,8 @@ public sealed class SavedConnection : ObservableObject
     private int _port = 7451;
     private string _password = string.Empty;
     private ClientLoginType _loginType = ClientLoginType.ServerPassword;
+    private ServerPresence _presence = ServerPresence.Unknown;
+    private string _serverVersionText = string.Empty;
     private string _userName = string.Empty;
 
     /// <summary>
@@ -159,6 +161,46 @@ public sealed class SavedConnection : ObservableObject
 
     /// <summary>Подпись плитки: имя, а если его нет — адрес.</summary>
     public string Caption => string.IsNullOrWhiteSpace(_name) ? $"{_host}:{_port}" : _name;
+
+    /// <summary>
+    /// Состояние ПК: отвечает ли он на запрос обнаружения. Обновляет служба проверки, плитка
+    /// показывает это цветом подписи и значка.
+    /// </summary>
+    public ServerPresence Presence
+    {
+        get => _presence;
+        set
+        {
+            if (SetProperty(ref _presence, value))
+            {
+                OnPropertyChanged(nameof(PresenceText));
+            }
+        }
+    }
+
+    /// <summary>Версия сервера, полученная из ответа на обнаружение (пусто, пока не ответил).</summary>
+    public string ServerVersionText
+    {
+        get => _serverVersionText;
+        set
+        {
+            if (SetProperty(ref _serverVersionText, value))
+            {
+                OnPropertyChanged(nameof(PresenceText));
+            }
+        }
+    }
+
+    /// <summary>Подпись состояния для подсказки на плитке.</summary>
+    public string PresenceText => Presence switch
+    {
+        ServerPresence.Online => string.IsNullOrEmpty(ServerVersionText)
+            ? "ПК в сети"
+            : $"ПК в сети, сервер {ServerVersionText}",
+        ServerPresence.Ping => "Проверяю…",
+        ServerPresence.Offline => "Не отвечает",
+        _ => "Состояние неизвестно",
+    };
 
     /// <summary>Адрес и порт для второй строки плитки.</summary>
     public string Address => $"{_host}:{_port}";

@@ -18,6 +18,11 @@ public sealed class ShellViewModel : ObservableObject
 {
     private readonly ConnectionBook _book = new();
 
+    /// <summary>Глобальные настройки клиента: проверка «ПК в сети» живёт здесь.</summary>
+    private readonly ClientSettings _settings = ClientSettings.LoadOrCreate();
+
+    private readonly ServerPresenceMonitor _presence;
+
     private SavedConnection? _selectedConnection;
     private ActiveSession? _activeSession;
     private string _status = "Готово";
@@ -28,6 +33,7 @@ public sealed class ShellViewModel : ObservableObject
         // Сначала команды, потом выделение: сеттер выделения пересчитывает доступность команд.
         ConnectCommand = new RelayCommand(_ => _ = ConnectAsync(), _ => CanConnect);
         AddCommand = new RelayCommand(_ => AddConnection());
+        FindInNetworkCommand = new RelayCommand(_ => _ = FindInNetworkAsync());
         EditCommand = new RelayCommand(parameter => EditConnection(parameter as SavedConnection),
             parameter => (parameter as SavedConnection ?? SelectedConnection) is not null);
         DeleteCommand = new RelayCommand(parameter => DeleteConnection(parameter as SavedConnection),
@@ -40,6 +46,11 @@ public sealed class ShellViewModel : ObservableObject
         }
 
         SelectedConnection = Connections.FirstOrDefault();
+
+        // Проверка «ПК в сети»: сразу при запуске и далее по расписанию из настроек. Состояние
+        // обновляется у самих подключений, поэтому разметке ничего передавать не нужно.
+        _presence = new ServerPresenceMonitor(_settings);
+        _presence.Start(Connections);
     }
 
     /// <summary>Сохранённые подключения — они же плитки.</summary>
@@ -86,6 +97,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>Команда «Добавить подключение».</summary>
     public RelayCommand AddCommand { get; } = null!;
+
+    /// <summary>Команда «Найти в сети»: широковещательный запрос обнаружения.</summary>
+    public RelayCommand FindInNetworkCommand { get; } = null!;
 
     /// <summary>Команда «Параметры подключения» (параметр — плитка).</summary>
     public RelayCommand EditCommand { get; } = null!;
@@ -211,6 +225,63 @@ public sealed class ShellViewModel : ObservableObject
            string.Equals(left.UserName, right.UserName, StringComparison.OrdinalIgnoreCase) &&
            string.Equals(left.Password, right.Password, StringComparison.Ordinal) &&
            string.Equals(left.KeyBase64, right.KeyBase64, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Ищет серверы в сети широковещательным запросом и добавляет найденные в список.
+    /// </summary>
+    /// <remarks>
+    /// Запрос тот же, что и при проверке «ПК в сети», только адресован всей сети сразу.
+    /// Добавляются только те, кого ещё нет в списке: повторный поиск не плодит одинаковые плитки.
+    /// Данные входа у новой плитки пустые — их вводят при первом подключении.
+    /// </remarks>
+    public async Task FindInNetworkAsync()
+    {
+        Status = "Ищу серверы в сети…";
+        IReadOnlyList<Core.Discovery.V2.DiscoveryAnswer> answers;
+        try
+        {
+            answers = await Core.Discovery.V2.DiscoveryProbe.ScanAsync(_settings.DiscoveryPort)
+                .ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Status = $"Поиск в сети не удался: {ex.Message}";
+            return;
+        }
+
+        var added = 0;
+        foreach (var answer in answers)
+        {
+            var host = answer.Address.ToString();
+            var port = answer.Response.Port;
+            var exists = Connections.Any(connection =>
+                connection.Port == port &&
+                string.Equals(connection.Host, host, StringComparison.OrdinalIgnoreCase));
+            if (exists)
+            {
+                continue;
+            }
+
+            Connections.Add(new SavedConnection
+            {
+                Name = answer.Response.DisplayName,
+                Host = host,
+                Port = port,
+            });
+            added++;
+        }
+
+        if (added > 0)
+        {
+            SaveBook();
+            SelectedConnection = Connections[^1];
+        }
+
+        Status = answers.Count == 0
+            ? "В сети никого не нашли: серверы не отвечают на порт обнаружения."
+            : $"Найдено серверов: {answers.Count}, добавлено в список: {added}.";
+        Log.Info($"Поиск в сети: ответов {answers.Count}, добавлено {added}", nameof(ShellViewModel));
+    }
 
     /// <summary>Меняет параметры подключения; возвращает обновлённую модель.</summary>
     public SavedConnection? EditConnection(SavedConnection? target)
@@ -344,6 +415,7 @@ public sealed class ShellViewModel : ObservableObject
 
         Sessions.Clear();
         ActiveSession = null;
+        await _presence.DisposeAsync();
         Log.Info("Оболочка клиента завершена.", nameof(ShellViewModel));
     }
 

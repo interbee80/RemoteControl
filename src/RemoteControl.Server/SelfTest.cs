@@ -50,6 +50,7 @@ public static class SelfTest
             ("Устройства ввода: перечисление (только чтение)", TestDevices),
             ("Звуковые устройства WASAPI (только чтение)", TestAudioDevices),
             ("Поиск серверов в сети: UDP-слушатель и широковещательный запрос", TestDiscovery),
+            ("Обнаружение v2: опрос адреса и версия сервера в ответе", TestDiscoveryV2),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -580,6 +581,74 @@ public static class SelfTest
     private static int FindFreeUdpPort()    {
         using var probe = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+    }
+
+    /// <summary>
+    /// Обнаружение по протоколу v2: клиент спрашивает конкретный адрес, сервер отвечает, и в
+    /// ответе есть версия — по ней плитка подключения показывает «ПК в сети, сервер 2.1.3».
+    /// </summary>
+    /// <remarks>
+    /// Спрашиваем по петле, потому что широковещательная рассылка в тесте зависит от сети машины
+    /// и политики фаервола; сама форма запроса у широковещательного и адресного одна — проверяем
+    /// её. Отдельно проверяется, что чужая метка не провоцирует ответ.
+    /// </remarks>
+    private static bool TestDiscoveryV2() => RunDiscoveryV2Async().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunDiscoveryV2Async()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        // Свободный порт: занимаем и сразу отпускаем, чтобы взять именно UDP-порт.
+        var probeSocket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)probeSocket.Client.LocalEndPoint!).Port;
+        probeSocket.Dispose();
+
+        using var responder = new V2.V2DiscoveryResponder(serverPort: 7451, discoveryPort: port,
+            serverName: "самотест-обнаружения");
+        Assert(responder.Start(), "ответчик обнаружения не запустился");
+
+        try
+        {
+            // 1. Адресный опрос — как «проверить ПК в сети» из списка подключений.
+            var answer = await Core.Discovery.V2.DiscoveryProbe.ProbeAsync(IPAddress.Loopback, port,
+                TimeSpan.FromSeconds(3), cts.Token);
+            Assert(answer is not null, "сервер не ответил на запрос обнаружения");
+            Assert(answer!.Response.Nonce.Length > 0, "в ответе нет nonce — клиент не отличит свой ответ");
+            Assert(answer.Response.Port == 7451, $"в ответе порт {answer.Response.Port}, ожидался 7451");
+            Assert(answer.Response.ServerVersion == Core.Util.BuildVersion.Current,
+                $"в ответе версия «{answer.Response.ServerVersion}», ожидалась «{Core.Util.BuildVersion.Current}»");
+            Assert(answer.Response.ProtocolVersion == Core.Discovery.V2.DiscoveryWire.Version,
+                $"версия протокола в ответе: {answer.Response.ProtocolVersion}");
+            Assert(answer.Response.ServerName == "самотест-обнаружения",
+                $"имя сервера в ответе: «{answer.Response.ServerName}»");
+            Assert(answer.Response.AllowedAuthModes.Count == 3,
+                $"способов входа в ответе: {answer.Response.AllowedAuthModes.Count}, ожидалось 3");
+
+            // 2. Чужая метка: сервер не должен отвечать на непонятную датаграмму.
+            using var stranger = new UdpClient(AddressFamily.InterNetwork);
+            var junk = System.Text.Encoding.UTF8.GetBytes("{\"magic\":\"NOT-OURS\",\"version\":2,\"nonce\":\"x\"}");
+            await stranger.SendAsync(junk, new IPEndPoint(IPAddress.Loopback, port), cts.Token);
+            var answered = false;
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            wait.CancelAfter(TimeSpan.FromMilliseconds(700));
+            try
+            {
+                _ = await stranger.ReceiveAsync(wait.Token);
+                answered = true;
+            }
+            catch (Exception)
+            {
+                // Молчание — это и есть ожидаемое поведение.
+            }
+
+            Assert(!answered, "сервер ответил на датаграмму с чужой меткой");
+            Assert(responder.ResponsesSent >= 1, "ответов отправлено: 0");
+            return true;
+        }
+        finally
+        {
+            responder.Dispose();
+        }
     }
 
     private static bool TestSessions()
@@ -1411,11 +1480,11 @@ public static class SelfTest
                 $"чужой ключ отвергнут с текстом «{byWrongKey.Result.Text}»");
 
             // 4. Учётная запись ПК: способ принимается, неверный пароль даёт отказ по учётным данным.
-            var byAccount = await TryLoginAsync(
-                new LoginCommand(Environment.UserName, "заведомо-неверный-пароль"));
-            Assert(byAccount.Result is not null, $"учётная запись не проверена: {byAccount.Error}");
-            Assert(byAccount.Result.Status is LoginStatus.BadCredentials or LoginStatus.NotAllowed,
-                $"неверная учётная запись дала {byAccount.Result.Status} {byAccount.Result.Text}");
+            var byAccount = await TryLoginAsync(new LoginCommand(Environment.UserName, "заведомо-неверный-пароль"));
+            var accountResult = byAccount.Result;
+            Assert(accountResult is not null, $"учётная запись не проверена: {byAccount.Error}");
+            Assert(accountResult!.Status is LoginStatus.BadCredentials or LoginStatus.NotAllowed,
+                $"неверная учётная запись дала {accountResult.Status} {accountResult.Text}");
 
             // 5. Ограничение перебора: шесть неудач запирают адрес, седьмая получает LockedOut.
             var throttle = new Core.Security.LoginThrottle(maxAttempts: 3, lockout: TimeSpan.FromMinutes(1));

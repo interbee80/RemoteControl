@@ -7,5 +7,6 @@
     <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
     <conv:NonEmptyStringToVisibilityConverter x:Key="NonEmptyStringToVisibility" />
     <conv:EqualityToVisibilityConverter x:Key="EqualityToVisibility" />
+    <conv:PresenceToBrushConverter x:Key="PresenceBrush" />
 
 </ResourceDictionary>

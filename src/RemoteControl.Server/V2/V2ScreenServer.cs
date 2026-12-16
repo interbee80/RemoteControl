@@ -143,6 +143,16 @@ public sealed class V2ScreenServer
         Log.Configure(Path.Combine(Path.GetTempPath(), "RemoteControl-v2-logs"), "v2-screen", ReadLogLevel(args),
             echoToConsole: true);
 
+        // В консольном режиме отвечаем на обнаружение так же, как в службе: иначе проверять
+        // «ПК в сети» можно было бы только на установленном сервере.
+        var discoveryPort = ReadInt(args, "--discovery-port", Core.Discovery.V2.DiscoveryWire.DefaultPort,
+            1, 65535);
+        using var discovery = new V2DiscoveryResponder(port, discoveryPort);
+        if (!discovery.Start())
+        {
+            Console.WriteLine($"Обнаружение не запущено: порт {discoveryPort} занят.");
+        }
+
         var certificate = TryCreateCertificate(out var certificateError);
         if (certificate is null)
         {
