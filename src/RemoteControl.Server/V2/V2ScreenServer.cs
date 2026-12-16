@@ -240,7 +240,23 @@ public sealed class V2ScreenServer
                 }
                 catch (Exception ex)
                 {
+                    // Не крутимся вхолостую: при мгновенных ошибках цикла без паузы получается
+                    // лавина строк в журнале и попыток принять уже мёртвые соединения.
                     Log.Warn($"Ожидание подключения: {ex.Message}", nameof(V2ScreenServer));
+                    try
+                    {
+                        await Task.Delay(50, linked.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+
+                    if (_listener is null)
+                    {
+                        break;
+                    }
+
                     continue;
                 }
 

@@ -56,6 +56,9 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     /// </summary>
     private const int MaxReconnectAttempts = 15;
 
+    /// <summary>Уже идёт цепочка переподключения — вторую не запускаем.</summary>
+    private bool _reconnecting;
+
     /// <summary>Окно/сеанс закрывают сами — переподключаться не нужно.</summary>
     private bool _closing;
 
@@ -576,11 +579,32 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     /// </summary>
     private async Task ReconnectAsync(string reason)
     {
+        // Только одна цепочка попыток. Без этого каждое закрытие сеанса запускало свою цепочку,
+        // они наперегонки открывали соединения, сервер рвал их пачками, и получалась лавина
+        // подключений и «Видеопоток завершён: кадров 0» в журнале.
+        if (_reconnecting)
+        {
+            return;
+        }
+
         if (_closing || _lastLogin is null || _reconnectAttempts >= MaxReconnectAttempts)
         {
             return;
         }
 
+        _reconnecting = true;
+        try
+        {
+            await ReconnectCoreAsync(reason).ConfigureAwait(true);
+        }
+        finally
+        {
+            _reconnecting = false;
+        }
+    }
+
+    private async Task ReconnectCoreAsync(string reason)
+    {
         _reconnectAttempts++;
         ShowStatus($"Переподключаюсь (попытка {_reconnectAttempts} из {MaxReconnectAttempts})…", 8);
 
@@ -591,11 +615,13 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
             return;
         }
 
-        var (session, error) = await V2ViewSession.ConnectAsync(Host, Port, _lastLogin,
+        var login = _lastLogin!;
+        var (session, error) = await V2ViewSession.ConnectAsync(Host, Port, login,
             CancellationToken.None).ConfigureAwait(true);
         if (session is null || error is not null)
         {
             ShowStatus($"Переподключиться не удалось: {error}", 8);
+            _reconnecting = false;
             _ = ReconnectAsync(reason);
             return;
         }
