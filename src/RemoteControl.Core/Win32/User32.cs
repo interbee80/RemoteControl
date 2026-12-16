@@ -245,6 +245,19 @@ public static partial class User32
     [DllImport(Dll)]
     public static extern bool GetKeyboardState(byte[] keyboardState);
 
+    /// <summary>
+    /// Физическое состояние клавиши, независимо от очереди ввода потока. Нужно потому, что при
+    /// перехвате клавиш мы их подавляем локально, и состояние клавиатуры потока не обновляется —
+    /// GetKeyboardState продолжал считать Shift отпущенным, а символы уходили строчными.
+    /// Старший бит — клавиша нажата.
+    /// </summary>
+    [DllImport(Dll)]
+    public static extern short GetAsyncKeyState(int virtualKey);
+
+    /// <summary>Состояние клавиши в очереди потока; младший бит у Caps Lock — включён.</summary>
+    [DllImport(Dll)]
+    public static extern short GetKeyState(int virtualKey);
+
     /// <summary>Загружает раскладку по идентификатору (например, «00000409» — английская США).</summary>
     [DllImport(Dll, CharSet = CharSet.Unicode)]
     public static extern IntPtr LoadKeyboardLayout(string layoutId, uint flags);

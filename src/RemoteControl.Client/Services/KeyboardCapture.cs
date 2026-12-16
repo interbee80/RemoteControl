@@ -211,10 +211,34 @@ public sealed class KeyboardCapture : IDisposable
     {
         try
         {
+            // Состояние собираем сами по физическим клавишам: перехват подавляет нажатия
+            // локально, поэтому GetKeyboardState их не видит и Shift считался отпущенным —
+            // именно из-за этого в журнале были строчные буквы при зажатом Shift.
             var state = new byte[256];
-            if (!Core.Win32.User32.GetKeyboardState(state))
+            if ((Core.Win32.User32.GetAsyncKeyState(0x10) & 0x8000) != 0 ||
+                (Core.Win32.User32.GetAsyncKeyState(0xA0) & 0x8000) != 0 ||
+                (Core.Win32.User32.GetAsyncKeyState(0xA1) & 0x8000) != 0)
             {
-                return 0;
+                state[0x10] = 0x80;
+            }
+
+            if ((Core.Win32.User32.GetAsyncKeyState(0x11) & 0x8000) != 0 ||
+                (Core.Win32.User32.GetAsyncKeyState(0xA2) & 0x8000) != 0 ||
+                (Core.Win32.User32.GetAsyncKeyState(0xA3) & 0x8000) != 0)
+            {
+                state[0x11] = 0x80;
+            }
+
+            if ((Core.Win32.User32.GetAsyncKeyState(0x12) & 0x8000) != 0 ||
+                (Core.Win32.User32.GetAsyncKeyState(0xA4) & 0x8000) != 0 ||
+                (Core.Win32.User32.GetAsyncKeyState(0xA5) & 0x8000) != 0)
+            {
+                state[0x12] = 0x80;
+            }
+
+            if ((Core.Win32.User32.GetKeyState(0x14) & 0x0001) != 0)
+            {
+                state[0x14] = 0x01;
             }
 
             var buffer = new char[4];
