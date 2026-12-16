@@ -38,6 +38,13 @@ _localappdata/
 _profile/
 build-diag.txt
 
+# --- Виртуальные машины для проверок (образы на десятки гигабайт) ----------
+VM/
+*.vdi
+*.vbox
+*.vbox-prev
+Snapshots/
+
 # --- Секреты и рабочие данные сервера/клиента (не коммитить!) --------------
 *.rckey
 *.pfx
@@ -61,3 +68,6 @@ ehthumbs.db
 desktop.ini
 $RECYCLE.BIN/
 .DS_Store
+
+# Временные проекты WPF-компиляции (создаются при сборке)
+*_wpftmp.csproj
