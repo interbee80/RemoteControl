@@ -376,8 +376,14 @@ public sealed class V2ScreenSession : IAsyncDisposable
             _ => command.VirtualKey,
         };
 
-        Log.Debug($"[{_address}] клавиша vk=0x{normalizedVirtualKey:X2} scan=0x{command.ScanCode:X2} " +
-                  $"{command.Action}{(command.Extended ? " extended" : string.Empty)}",
+        // Полный лог приёма: по нему видно, что дошло до сервера — включая системные клавиши
+        // и символ, посчитанный клиентом. Формат совпадает с клиентским «ОТПРАВКА ключ: …»,
+        // поэтому две строки рядом сравниваются построчно.
+        Log.Info($"[{_address}] ПРИЁМ ключ: vk=0x{normalizedVirtualKey:X2} scan=0x{command.ScanCode:X2} " +
+                 $"{command.Action}{(command.Extended ? " extended" : string.Empty)}" +
+                 $"{(command.System ? " system" : string.Empty)}" +
+                 $"{(command.TextChar > 0 ? $" символ «{(char)command.TextChar}»" : string.Empty)}" +
+                 $" (получено vk=0x{command.VirtualKey:X2})",
             nameof(V2ScreenSession));
 
         var key = new PressedKey(normalizedVirtualKey, command.ScanCode, command.Extended, command.System,
@@ -416,8 +422,13 @@ public sealed class V2ScreenSession : IAsyncDisposable
 
         if (!_injector.Inject([record], sourceRect, out var error))
         {
-            Log.Warn($"[{_address}] клавиша не внедрена: {error}", nameof(V2ScreenSession));
+            Log.Warn($"[{_address}] ИНЖЕКТ ключ: не доставлено ({_injector.LastPath}): {error}",
+                nameof(V2ScreenSession));
+            return;
         }
+
+        Log.Info($"[{_address}] ИНЖЕКТ ключ: доставлено путём «{_injector.LastPath}»",
+            nameof(V2ScreenSession));
     }
 
     /// <summary>

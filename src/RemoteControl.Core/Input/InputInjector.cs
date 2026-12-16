@@ -33,6 +33,12 @@ public sealed class InputInjector
     public long EventsFailed { get; private set; }
     public string? LastError { get; private set; }
 
+    /// <summary>
+    /// Каким путём доставлен последний пакет: «SendInput», «SendInput (полный доступ)»,
+    /// «сообщения окна» или «нет». Пишется в журнал рядом с принятой клавишей.
+    /// </summary>
+    public string LastPath { get; private set; } = "нет";
+
     /// <summary>Инжектирует пакет записей. Координаты нормализованы относительно <paramref name="sourceRect"/>.</summary>
     public bool Inject(List<InputRecord> records, System.Drawing.Rectangle sourceRect, out string error)
     {
@@ -106,6 +112,7 @@ public sealed class InputInjector
                         sent = User32.SendInput((uint)_buffer.Count, _buffer.ToArray(), Marshal.SizeOf<INPUT>());
                         if (sent > 0)
                         {
+                            LastPath = "SendInput (полный доступ)";
                             Log.Info("Ввод на защищённом столе пошёл после переоткрытия стола со всеми правами",
                                 nameof(InputInjector));
                         }
@@ -125,6 +132,7 @@ public sealed class InputInjector
                 if (!string.Equals(_thread.DesktopName, DesktopAccess.DefaultDesktop, StringComparison.OrdinalIgnoreCase) &&
                     WindowMessageInput.TrySend(records, sourceRect, _modifiers, out var windowError))
                 {
+                    LastPath = "сообщения окна";
                     EventsInjected += records.Count;
                     LastError = null;
                     Log.Info($"Ввод на защищённом столе доставлен сообщениями окна " +
@@ -133,6 +141,7 @@ public sealed class InputInjector
                 }
 
                 var code = Marshal.GetLastWin32Error();
+                LastPath = "нет";
                 LastError = $"Ввод не доставлен ни SendInput (код {code}), ни сообщениями окна " +
                             $"(рабочий стол «{_thread.DesktopName}»)";
                 EventsFailed += records.Count;
@@ -142,6 +151,10 @@ public sealed class InputInjector
             }
 
             EventsInjected += sent;
+            if (LastPath != "SendInput (полный доступ)")
+            {
+                LastPath = "SendInput";
+            }
 
             // Проверка результата: SendInput может вернуть успех, а указатель при этом не
             // сдвинется — так ведёт себя заблокированное внедрение (чужой рабочий стол, UIPI).

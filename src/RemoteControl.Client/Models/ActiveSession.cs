@@ -462,6 +462,8 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
             return;
         }
 
+        Log.Info($"ОТПРАВКА мышь: кнопка {button} {state} в {x},{y}", nameof(ActiveSession));
+
         Send(protocol => protocol.SendMouseButtonAsync(x, y, button, state));
     }
 

@@ -190,10 +190,14 @@ public sealed class KeyboardCapture : IDisposable
 
         // Диагностика отправки: по ней видно, уходит ли правая клавиша-модификатор, с каким
         // скан-кодом и какой символ посчитан. Без этого «не работает правый Shift» — угадывание.
-        Log.Debug($"Клавиша {(down ? "нажата" : "отпущена")}: vk=0x{key:X2} scan=0x{info.Item1:X2}" +
-                  $"{(info.Item2 ? " extended" : string.Empty)}" +
-                  $"{(info.Item3 ? " system" : string.Empty)}" +
-                  $"{(text > 0 ? $" символ «{(char)text}»" : string.Empty)}", nameof(KeyboardCapture));
+        // Полный лог отправки: все клавиши, включая системные, с скан-кодом и символом, который
+        // уйдёт на сервер. Уровень «информация» — чтобы строки были видны без особых ключей
+        // запуска; клавиш человек нажимает немного, журнал не забивается.
+        Log.Info($"ОТПРАВКА ключ: vk=0x{key:X2} scan=0x{info.Item1:X2}" +
+                 $"{(info.Item2 ? " extended" : string.Empty)}" +
+                 $"{(info.Item3 ? " system" : string.Empty)}" +
+                 $"{(down ? " Down" : " Up")}" +
+                 $"{(text > 0 ? $" символ «{(char)text}»" : string.Empty)}", nameof(KeyboardCapture));
 
         KeySent?.Invoke(new KeyCommand(key, info.Item1,
             down ? KeyAction.Down : KeyAction.Up, info.Item2, info.Item3, text));
