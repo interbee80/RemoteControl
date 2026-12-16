@@ -26,6 +26,9 @@ internal static class Scm
     public const uint SERVICE_DEMAND_START = 0x00000003;
     public const uint SERVICE_ERROR_NORMAL = 0x00000001;
 
+    /// <summary>«Не менять» для ChangeServiceConfig: остальные параметры остаются как были.</summary>
+    public const uint SERVICE_NO_CHANGE = 0xFFFFFFFF;
+
     public const uint SERVICE_STOPPED = 0x00000001;
     public const uint SERVICE_START_PENDING = 0x00000002;
     public const uint SERVICE_STOP_PENDING = 0x00000003;

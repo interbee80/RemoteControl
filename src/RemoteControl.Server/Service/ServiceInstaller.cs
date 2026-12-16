@@ -56,7 +56,25 @@ internal static class ServiceInstaller
         {
             if (IsInstalled(serviceName))
             {
-                return (true, $"Служба «{serviceName}» уже установлена.");
+                // Настройки применяем и к уже установленной службе: иначе у тех, кто ставил
+                // прошлую версию, остаётся отложенный автозапуск и служба поднимается через
+                // две минуты после загрузки — «сервер не отвечает сразу после ребута».
+                var existing = Scm.OpenService(scm, serviceName, Scm.SERVICE_ALL_ACCESS);
+                if (existing == IntPtr.Zero)
+                {
+                    return (true, $"Служба «{serviceName}» уже установлена (OpenService: код {Scm.LastError}).");
+                }
+
+                try
+                {
+                    ApplySettings(existing);
+                }
+                finally
+                {
+                    Scm.CloseServiceHandle(existing);
+                }
+
+                return (true, $"Служба «{serviceName}» уже установлена, настройки обновлены.");
             }
 
             var service = Scm.CreateService(
@@ -87,13 +105,7 @@ internal static class ServiceInstaller
 
             try
             {
-                var description = new Scm.SERVICE_DESCRIPTION { lpDescription = Description };
-                Scm.ChangeServiceConfig2(service, Scm.SERVICE_CONFIG_DESCRIPTION, ref description);
-
-                ConfigureFailureActions(service);
-
-                var delayed = new Scm.SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart = true };
-                Scm.ChangeServiceConfig2(service, Scm.SERVICE_CONFIG_DELAYED_AUTO_START_INFO, ref delayed);
+                ApplySettings(service);
             }
             finally
             {
@@ -144,6 +156,29 @@ internal static class ServiceInstaller
         {
             handle.Free();
         }
+    }
+
+    /// <summary>
+    /// Применяет настройки службы: описание, реакция на падения и **обычный автозапуск**.
+    /// </summary>
+    /// <remarks>
+    /// Раньше здесь ставился отложенный автозапуск (`fDelayedAutostart = true`): Windows поднимает
+    /// такую службу примерно через две минуты после загрузки, и сразу после перезагрузки сервер не
+    /// отвечал на подключение — выглядело как «служба не поднимается». Для удалённого доступа
+    /// доступность сразу после загрузки важнее нескольких секунд времени загрузки.
+    /// </remarks>
+    private static void ApplySettings(IntPtr service)
+    {
+        var description = new Scm.SERVICE_DESCRIPTION { lpDescription = Description };
+        Scm.ChangeServiceConfig2(service, Scm.SERVICE_CONFIG_DESCRIPTION, ref description);
+
+        ConfigureFailureActions(service);
+
+        Scm.ChangeServiceConfig(service, Scm.SERVICE_NO_CHANGE, Scm.SERVICE_AUTO_START,
+            Scm.SERVICE_NO_CHANGE, null, null, IntPtr.Zero, null, null, null, null);
+
+        var delayed = new Scm.SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart = false };
+        Scm.ChangeServiceConfig2(service, Scm.SERVICE_CONFIG_DELAYED_AUTO_START_INFO, ref delayed);
     }
 
     public static (bool Success, string Message) Uninstall(string serviceName = DefaultServiceName)
