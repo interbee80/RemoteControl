@@ -74,6 +74,12 @@ public sealed class V2ScreenServer
     public bool IsSecure => _certificate is not null;
 
     /// <summary>
+    /// Показывать клиенту защищённый рабочий стол (UAC, экран входа). Выключенный — кадры с него
+    /// не снимаются, и клиент видит последнюю картинку обычного стола.
+    /// </summary>
+    public bool AllowSecureDesktop { get; init; } = true;
+
+    /// <summary>
     /// Останавливает приём подключений. Нужен после установки обновления: применяющий процесс
     /// ждёт завершения этого процесса и только потом заменяет файлы программы.
     /// </summary>
@@ -145,6 +151,10 @@ public sealed class V2ScreenServer
 
         // В консольном режиме отвечаем на обнаружение так же, как в службе: иначе проверять
         // «ПК в сети» можно было бы только на установленном сервере.
+        // Показ защищённого рабочего стола включён по умолчанию: --no-secure-desktop выключает,
+        // если администратор не должен видеть экран входа и UAC удалённой машины.
+        var allowSecureDesktop = !args.Any(argument =>
+            string.Equals(argument, "--no-secure-desktop", StringComparison.OrdinalIgnoreCase));
         var discoveryPort = ReadInt(args, "--discovery-port", Core.Discovery.V2.DiscoveryWire.DefaultPort,
             1, 65535);
         using var discovery = new V2DiscoveryResponder(port, discoveryPort);
@@ -161,9 +171,15 @@ public sealed class V2ScreenServer
         }
 
         var server = new V2ScreenServer(IPAddress.Any, port, certificate, PasswordHasher.Hash(password),
-            new VideoEncoderSettings { JpegQuality = quality, KeyFrameIntervalMs = 2000 }, frameRate);
+            new VideoEncoderSettings { JpegQuality = quality, KeyFrameIntervalMs = 2000 }, frameRate)
+        {
+            AllowSecureDesktop = allowSecureDesktop,
+        };
 
         Console.WriteLine($"Сервер просмотра: порт {port}, частота {frameRate} кадров/с, JPEG {quality}.");
+        Console.WriteLine(allowSecureDesktop
+            ? "Защищённый рабочий стол (UAC, экран входа): показывается."
+            : "Защищённый рабочий стол (UAC, экран входа): выключен (--no-secure-desktop).");
         Console.WriteLine($"Клиент: RemoteControl.Client.exe --view 127.0.0.1 {port} «пароль»");
         Console.WriteLine("Ctrl+C — остановить.");
 
@@ -266,7 +282,7 @@ public sealed class V2ScreenServer
             }
 
             var session = new V2ScreenSession(stream, _tokens, _passwordHash, address, _settings, _frameRate, _updates,
-                _installer, Stop, _loginThrottle, cancellationToken);
+                _installer, Stop, _loginThrottle, cancellationToken, AllowSecureDesktop);
             Log.Info($"[{address}] подключение принято " +
                      (_certificate is null ? "(без шифрования)" : $"({ssl!.SslProtocol})"),
                 nameof(V2ScreenServer));

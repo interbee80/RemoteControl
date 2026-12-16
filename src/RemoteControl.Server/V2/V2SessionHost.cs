@@ -75,7 +75,11 @@ public static class V2SessionHost
         using var certificateOwner = certificate;
         var server = new V2ScreenServer(IPAddress.Any, config.Port, certificate, config.PasswordHash,
             new VideoEncoderSettings { JpegQuality = config.Quality, KeyFrameIntervalMs = 2000 },
-            config.FrameRate, new ServerUpdateInstaller());
+            config.FrameRate, new ServerUpdateInstaller())
+        {
+            // Отсюда настройка доходит до захвата: разрешено ли показывать UAC и экран входа.
+            AllowSecureDesktop = config.SecureDesktop,
+        };
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, eventArgs) =>
@@ -89,6 +93,9 @@ public static class V2SessionHost
             WatchParent(parentProcessId, cts);
         }
 
+        Log.Info($"Защищённый рабочий стол (UAC, экран входа): " +
+                 $"{(config.SecureDesktop ? "показывается" : "выключен настройкой secureDesktop")}",
+            category: "HOST");
         Log.Info($"Сервер экрана слушает {config.Port}, кадров {config.FrameRate}, JPEG {config.Quality}; " +
                  $"обновление из клиента ставится в {AppContext.BaseDirectory}",
             category: "HOST");

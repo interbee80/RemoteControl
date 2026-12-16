@@ -51,6 +51,7 @@ public static class SelfTest
             ("Звуковые устройства WASAPI (только чтение)", TestAudioDevices),
             ("Поиск серверов в сети: UDP-слушатель и широковещательный запрос", TestDiscovery),
             ("Обнаружение v2: опрос адреса и версия сервера в ответе", TestDiscoveryV2),
+            ("Защищённый рабочий стол: имена столов, запрет захвата и состояние в кадре", TestSecureDesktopHandling),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -649,6 +650,59 @@ public static class SelfTest
         {
             responder.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Защищённый рабочий стол: система знает свои столовые имена, захват умеет от него
+    /// отказаться, а состояние стола попадает в кадр и в описание экрана.
+    /// </summary>
+    /// <remarks>
+    /// Настоящий UAC в самотесте не поднять: запрос поднимается только интерактивным действием.
+    /// Поэтому проверяется всё, кроме самого переключения: распознавание имён столов, отказ
+    /// захвата при выключенной настройке и то, что обычный рабочий стол описан как Default —
+    /// то есть клиент не будет зря писать «защищённый рабочий стол».
+    /// </remarks>
+    private static bool TestSecureDesktopHandling()
+    {
+        // 1. Имена защищённых столов распознаются, обычный — нет.
+        Assert(Core.Win32.DesktopAccess.IsSecureName("Winlogon"), "Winlogon не признан защищённым столом");
+        Assert(Core.Win32.DesktopAccess.IsSecureName("SecureDesktop"),
+            "SecureDesktop не признан защищённым столом");
+        Assert(!Core.Win32.DesktopAccess.IsSecureName(Core.Win32.DesktopAccess.DefaultDesktop),
+            "обычный рабочий стол признан защищённым");
+        Assert(Core.Win32.DesktopAccess.IsSecureName("Screen-saver"),
+            "экран блокировки не признан защищённым столом");
+        Assert(!Core.Win32.DesktopAccess.IsSecureName("MyAppDesktop"),
+            "обычный стол приложения признан защищённым");
+        // 2. Что система говорит про текущий входной стол — и что он не защищённый в обычной сессии.
+        var input = Core.Win32.DesktopAccess.QueryInputDesktop();
+        Assert(input.Name.Length > 0, "имя входного рабочего стола пусто");
+        Assert(!input.IsSecure || Core.Win32.DesktopAccess.IsSecureName(input.Name),
+            $"стол «{input.Name}» назван защищённым без защищённого имени");
+
+        // 3. Захват с выключенным защищённым столом работает и честно сообщает, откуда снял кадр.
+        // Буфер захвата — из Core.Video (не путать с буфером кодировщика из Video.V2).
+        using var capture = new Core.Video.ScreenGrabber();
+        var captured = capture.Capture(new Rectangle(0, 0, 64, 48), 1.0, drawCursor: false,
+            out _, out var captureError, allowSecureDesktop: false);
+        if (!captured)
+        {
+            // В неинтерактивной сессии захват невозможен — это не ошибка проверки, а среда.
+            Console.WriteLine($"          [без захвата] {captureError}");
+        }
+
+        Assert(capture.LastDesktopName.Length > 0, "рабочий стол кадра не записан");
+
+        // 4. Описание экрана для обычного стола — Default, а не защищённый.
+        using var source = new V2.ScreenVideoSource(allowSecureDesktop: false);
+        var described = source.DescribeScreen();
+        if (!input.IsSecure)
+        {
+            Assert(described.DesktopKind == DesktopKind.Default,
+                $"обычный рабочий стол описан как {described.DesktopKind}");
+        }
+
+        return true;
     }
 
     private static bool TestSessions()

@@ -58,6 +58,9 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Ограничение перебора учётных данных — общее на сервер, а не на соединение.</summary>
     private readonly Core.Security.LoginThrottle? _throttle;
 
+    /// <summary>Разрешено ли показывать защищённый рабочий стол (UAC, экран входа).</summary>
+    private readonly bool _allowSecureDesktop;
+
     /// <summary>Как сеанс называется в координаторе обновления.</summary>
     private readonly string _ownerId;
 
@@ -70,7 +73,8 @@ public sealed class V2ScreenSession : IAsyncDisposable
     public V2ScreenSession(Stream stream, SessionTokenRegistry tokens, string passwordHash, string address,
         VideoEncoderSettings? settings = null, int frameRate = 15, UpdateCoordinator? updates = null,
         IServerUpdateInstaller? installer = null, Action? stopAfterUpdate = null,
-        Core.Security.LoginThrottle? throttle = null, CancellationToken serverToken = default)
+        Core.Security.LoginThrottle? throttle = null, CancellationToken serverToken = default,
+        bool allowSecureDesktop = true)
     {
         _protocol = new ServerCommandProtocol();
         _tokens = tokens;
@@ -98,6 +102,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _installer = installer;
         _stopAfterUpdate = stopAfterUpdate;
         _throttle = throttle;
+        _allowSecureDesktop = allowSecureDesktop;
         _ownerId = address;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
 
@@ -664,7 +669,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _protocol.AuthorizeData(DataStreamKind.Video);
         Log.Info($"[{_address}] видео привязано, начинаю передачу экрана", nameof(V2ScreenSession));
 
-        _source = new ScreenVideoSource();
+        _source = new ScreenVideoSource(allowSecureDesktop: _allowSecureDesktop);
         _pump = new ScreenStreamPump(_protocol, _source, _defaultSettings, _defaultFrameRate);
 
         // Курсор клиенту нужен отдельными командами: в картинку он не впечатывается, поэтому

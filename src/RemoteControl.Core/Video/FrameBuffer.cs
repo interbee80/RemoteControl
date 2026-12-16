@@ -124,6 +124,7 @@ public sealed class ScreenGrabber : IDisposable
     private FrameBuffer? _native;
     private FrameBuffer? _scaled;
     private bool _warnedNoDesktopAccess;
+    private bool _warnedSecureDisabled;
 
     /// <summary>Захваченный кадр в натуральном разрешении (действителен до следующего вызова).</summary>
     public FrameBuffer? Native => _native;
@@ -140,8 +141,17 @@ public sealed class ScreenGrabber : IDisposable
     /// <summary>
     /// Снять область экрана. Масштаб применяется через StretchBlt, курсор рисуется поверх.
     /// </summary>
+    /// <param name="source">Область рабочего стола.</param>
+    /// <param name="scale">Масштаб кадра.</param>
+    /// <param name="drawCursor">Рисовать ли курсор в картинке.</param>
+    /// <param name="geometryChanged">Геометрия изменилась — нужен новый опорный кадр.</param>
+    /// <param name="error">Причина отказа.</param>
+    /// <param name="allowSecureDesktop">
+    /// Переключаться ли на защищённый рабочий стол (UAC, экран входа). Выключено — кадр снимается
+    /// с рабочего стола пользователя, а на время UAC картинка остаётся прежней.
+    /// </param>
     public bool Capture(Rectangle source, double scale, bool drawCursor, out bool geometryChanged,
-        out string error)
+        out string error, bool allowSecureDesktop = true)
     {
         error = string.Empty;
         geometryChanged = false;
@@ -169,9 +179,30 @@ public sealed class ScreenGrabber : IDisposable
             geometryChanged = true;
         }
 
-        using var desktop = DesktopAccess.Scope.EnterInputDesktop();
+        // На защищённый рабочий стол переключаемся только если это разрешено настройкой:
+        // экран входа и UAC показываются клиенту осознанно, а не всегда.
+        using var desktop = allowSecureDesktop ? DesktopAccess.Scope.EnterInputDesktop() : null;
+        var input = DesktopAccess.QueryInputDesktop();
         LastDesktopName = desktop?.Name ?? DesktopAccess.GetThreadDesktopName();
-        LastWasSecureDesktop = desktop is { IsSecure: true } || DesktopAccess.IsSecureName(LastDesktopName);
+
+        // Запрещённый защищённый стол: сообщаем честно, с какого рабочего стола снимаем кадр.
+        // Картинку при этом не подменяем — она остаётся прежней, пока UAC не закроется.
+        LastWasSecureDesktop =
+            allowSecureDesktop && (desktop is { IsSecure: true } || DesktopAccess.IsSecureName(LastDesktopName));
+
+        if (!allowSecureDesktop && input.IsSecure)
+        {
+            LastDesktopName = input.Name;
+            if (!_warnedSecureDisabled)
+            {
+                _warnedSecureDisabled = true;
+                Log.Warn($"Защищённый рабочий стол «{input.Name}» не захватывается: " +
+                         "secureDesktop выключен в настройках сервера.", nameof(ScreenGrabber));
+            }
+
+            error = "защищённый рабочий стол выключен настройкой secureDesktop";
+            return false;
+        }
 
         if (desktop is { Switched: false, IsSecure: false } &&
             !LastWasSecureDesktop &&

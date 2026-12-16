@@ -3,6 +3,7 @@ using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Protocol.V1;
 using RemoteControl.Core.Video;
+using RemoteControl.Core.Win32;
 #pragma warning disable CS0618 // типы старого обмена помечены устаревшими намеренно: он ещё работает
 
 namespace RemoteControl.Server.V2;
@@ -22,18 +23,24 @@ public sealed class ScreenVideoSource : IDisposable
     private readonly double _scale;
     private readonly bool _drawCursor;
 
+    /// <summary>Разрешено ли показывать защищённый рабочий стол (UAC, экран входа).</summary>
+    private readonly bool _allowSecureDesktop;
+
     private ushort _geometryId;
     private ScreenInfoDto? _lastInfo;
     private Rectangle _lastCapture;
+    private string _lastDesktopName = DesktopAccess.DefaultDesktop;
 
     /// <param name="captureAllMonitors">Захватывать весь виртуальный стол (все мониторы).</param>
     /// <param name="scale">Масштаб изображения (1.0 — без масштабирования).</param>
     /// <param name="drawCursor">Рисовать ли курсор внутри картинки.</param>
-    public ScreenVideoSource(bool captureAllMonitors = true, double scale = 1.0, bool drawCursor = false)
+    public ScreenVideoSource(bool captureAllMonitors = true, double scale = 1.0, bool drawCursor = false,
+        bool allowSecureDesktop = true)
     {
         _captureAllMonitors = captureAllMonitors;
         _scale = Math.Clamp(scale, 0.25, 1.0);
         _drawCursor = drawCursor;
+        _allowSecureDesktop = allowSecureDesktop;
     }
 
     /// <summary>Описание экрана для текущих настроек — до первого захвата.</summary>
@@ -71,7 +78,20 @@ public sealed class ScreenVideoSource : IDisposable
             _geometryId++;
         }
 
-        if (!_grabber.Capture(capture, _scale, _drawCursor, out _, out error))
+        var captured = _grabber.Capture(capture, _scale, _drawCursor, out var desktopChanged, out error,
+            _allowSecureDesktop);
+
+        // Смена рабочего стола (UAC, экран входа и обратно) — это другой экран: клиенту нужен
+        // новый опорный кадр, иначе он будет показывать старую картинку поверх новой.
+        if (desktopChanged ||
+            !string.Equals(_lastDesktopName, _grabber.LastDesktopName, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastDesktopName = _grabber.LastDesktopName;
+            _geometryId++;
+            geometryChanged = true;
+        }
+
+        if (!captured)
         {
             return geometryChanged;
         }

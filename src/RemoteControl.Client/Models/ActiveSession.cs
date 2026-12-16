@@ -503,8 +503,17 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
             // Битмап здесь НЕ создаём: новый WriteableBitmap пуст, и подмена источника
             // показывала чёрный экран, пока в него не запишут первый кадр. Новый размер
             // заметит отрисовка и подменит источник вместе с содержимым.
-            Status = $"Экран {screen.SourceWidth}×{screen.SourceHeight} → " +
-                     $"{screen.ImageWidth}×{screen.ImageHeight}, «{screen.DesktopName}»";
+            Status = screen.DesktopKind switch
+            {
+                // Оператор должен понимать, что видит не рабочий стол пользователя, а системный
+                // экран: там ввод идёт в окна, которые обычно скрыты (UAC, вход в систему).
+                DesktopKind.SecureUac =>
+                    $"Защищённый рабочий стол (UAC): {screen.ImageWidth}×{screen.ImageHeight}",
+                DesktopKind.LogonScreen =>
+                    $"Экран входа в систему: {screen.ImageWidth}×{screen.ImageHeight}",
+                _ => $"Экран {screen.SourceWidth}×{screen.SourceHeight} → " +
+                     $"{screen.ImageWidth}×{screen.ImageHeight}, «{screen.DesktopName}»",
+            };
         });
     }
 

@@ -61,8 +61,8 @@
     <!-- состояние ПК в списке подключений: отвечает ли он на запрос обнаружения -->
     <SolidColorBrush x:Key="ServerUnknownBrush" Color="{StaticResource ColorUnknown}"/>
     <SolidColorBrush x:Key="ServerPingBrush" Color="{StaticResource ColorWarning}"/>
-    <SolidColorBrush x:Key="ServerOfflineBrush" Color="{StaticResource ColorSuccess}"/>
-    <SolidColorBrush x:Key="ServerOnlineBrush" Color="{StaticResource ColorDanger}"/>
+    <SolidColorBrush x:Key="ServerOfflineBrush" Color="{StaticResource ColorDanger}"/>
+    <SolidColorBrush x:Key="ServerOnlineBrush" Color="{StaticResource ColorSuccess}"/>
 
     <!-- уровни журнала -->
     <SolidColorBrush x:Key="LogInfoBrush" Color="{StaticResource ColorMuted}"/>

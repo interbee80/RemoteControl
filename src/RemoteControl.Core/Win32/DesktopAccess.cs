@@ -69,10 +69,13 @@ public static class DesktopAccess
             return false;
         }
 
-        // Winlogon — вход в систему и UAC; Screen-saver — экран блокировки.
+        // Winlogon — вход в систему и UAC; Screen-saver — экран блокировки; «Secure Desktop» —
+        // как называется стол UAC на части систем. Всё это не рабочий стол пользователя, и
+        // показывать его клиенту можно только осознанно.
         return name.StartsWith(SecureDesktop, StringComparison.OrdinalIgnoreCase) ||
                name.Contains("Screen-saver", StringComparison.OrdinalIgnoreCase) ||
-               name.Contains("Logon", StringComparison.OrdinalIgnoreCase);
+               name.Contains("Logon", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("Secure", StringComparison.OrdinalIgnoreCase);
     }
 
     public static string? GetDesktopName(IntPtr desktopHandle)

@@ -87,7 +87,7 @@
                             <!-- Канал на ходу: частота кадров и качество меняются ползунками,
                                  сервер применяет сразу и присылает обратно то, что применил. -->
                             <Border DockPanel.Dock="Top" Style="{StaticResource ChannelBar}">
-                                <StackPanel Style="{StaticResource ChannelPanel}">
+                                <WrapPanel Style="{StaticResource ChannelPanel}">
                                     <TextBlock Text="Кадров/с" Style="{StaticResource ChannelLabel}"/>
                                     <Slider Style="{StaticResource ChannelSlider}"
                                             Minimum="1" Maximum="60"
@@ -115,7 +115,7 @@
                                             Style="{StaticResource ToolButton}"
                                             Command="{Binding SecureAttentionCommand}"
                                             ToolTip="Нажать Ctrl+Alt+Del на удалённой машине"/>
-                                </StackPanel>
+                                </WrapPanel>
                             </Border>
 
                             <Border DockPanel.Dock="Bottom" Style="{StaticResource ScreenStatusBar}">
