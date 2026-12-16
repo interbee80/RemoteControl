@@ -168,6 +168,12 @@ public sealed class ScreenVideoSource : IDisposable
         return geometryChanged;
     }
 
+    /// <summary>Сколько кадров подряд не удалось снять — для журнала и самовосстановления.</summary>
+    public int CaptureFailures => _captureFailures;
+
+    /// <summary>Имя рабочего стола, с которого снят последний кадр.</summary>
+    public string LastDesktopName => _grabber.LastDesktopName;
+
     /// <summary>Номер поколения геометрии, к которому относится последний кадр.</summary>
     public ushort GeometryId => _geometryId;
 

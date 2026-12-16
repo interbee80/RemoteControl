@@ -38,6 +38,9 @@ public sealed class ScreenStreamPump : IDisposable
 
     private double _nextCursorDueMs;
 
+    /// <summary>Когда в следующий раз писать пульс потока.</summary>
+    private double _nextHealthDueMs;
+
     /// <summary>Последний отправленный вид курсора: повторно один и тот же не шлём.</summary>
     private CursorType? _lastCursorShape;
 
@@ -153,6 +156,16 @@ public sealed class ScreenStreamPump : IDisposable
 
                 // Курсор идёт своим ритмом: он нужен чаще описания экрана, но реже кадров —
                 // иначе указатель дёргался бы вслед за JPEG-тайлами.
+                // Пульс потока: раз в пять секунд одна строка о том, что происходит. По ней
+                // видно, жив ли захват и уходят ли кадры, когда у клиента «замерла картинка».
+                if (now >= _nextHealthDueMs)
+                {
+                    _nextHealthDueMs = now + 5000;
+                    Log.Debug($"Пульс видео: кадров {FramesSent}, пропущено {FramesSkipped}, " +
+                              $"отправлено {BytesSent / 1024} КБ, рабочий стол «{_source.LastDesktopName}», " +
+                              $"сбоев захвата {_source.CaptureFailures}", nameof(ScreenStreamPump));
+                }
+
                 if (_cursorEnabled && now >= _nextCursorDueMs)
                 {
                     _nextCursorDueMs = now + (1000.0 / _cursorRate);
