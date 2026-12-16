@@ -59,6 +59,7 @@ public static class SelfTest
             ("Pong: ответ на пинг несёт версию сервера", TestPongCarriesVersion),
             ("Pong: версия доходит до клиента по живому каналу", TestPingPongCarriesVersion),
             ("Защищённый канал: обмен ключами, AES-128-GCM, отказ подмене", TestSecureChannel),
+            ("Канал: шифрование только с версии сервера 3.0.0", TestChannelNegotiation),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -1164,6 +1165,62 @@ public static class SelfTest
         {
             listener.Stop();
         }
+    }
+
+    /// <summary>
+    /// Договор о канале: шифрование включается только для серверов начиная с 3.0.0.
+    /// </summary>
+    private static bool TestChannelNegotiation() => RunChannelNegotiationAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunChannelNegotiationAsync()
+    {
+        // Граница версии: до 3.0.0 канал не шифруется, с 3.0.0 — шифруется.
+        Assert(!Core.Security.ChannelNegotiation.RequiresSecureChannel("2.0.0"),
+            "сервер 2.0.0 ошибочно требует шифрования");
+        Assert(!Core.Security.ChannelNegotiation.RequiresSecureChannel("2.9.9"),
+            "сервер 2.9.9 ошибочно требует шифрования");
+        Assert(Core.Security.ChannelNegotiation.RequiresSecureChannel("3.0.0"),
+            "сервер 3.0.0 не включает шифрование");
+        Assert(Core.Security.ChannelNegotiation.RequiresSecureChannel("10.0.0"),
+            "сервер 10.0.0 не включает шифрование");
+        Assert(!Core.Security.ChannelNegotiation.RequiresSecureChannel(null),
+            "пустая версия сервера включает шифрование");
+        Assert(!Core.Security.ChannelNegotiation.RequiresSecureChannel("не версия"),
+            "непонятная версия сервера включает шифрование");
+
+        // Ярлык: обмен версиями до рукопожатия.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port, cts.Token).ConfigureAwait(false);
+            using var server = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
+
+            var sendServer = Core.Security.ChannelNegotiation.WriteHelloAsync(
+                server.GetStream(), "3.1.7", cts.Token);
+            var sendClient = Core.Security.ChannelNegotiation.WriteHelloAsync(
+                client.GetStream(), "3.1.5", cts.Token);
+            await Task.WhenAll(sendServer, sendClient).ConfigureAwait(false);
+
+            var serverVersionSeen = await Core.Security.ChannelNegotiation
+                .ReadHelloAsync(client.GetStream(), cts.Token).ConfigureAwait(false);
+            var clientVersionSeen = await Core.Security.ChannelNegotiation
+                .ReadHelloAsync(server.GetStream(), cts.Token).ConfigureAwait(false);
+
+            Assert(serverVersionSeen == "3.1.7", $"клиент увидел версию сервера «{serverVersionSeen}»");
+            Assert(clientVersionSeen == "3.1.5", $"сервер увидел версию клиента «{clientVersionSeen}»");
+            Assert(Core.Security.ChannelNegotiation.RequiresSecureChannel(serverVersionSeen),
+                "по версии из ярлыка шифрование не включилось");
+        }
+        finally
+        {
+            listener.Stop();
+        }
+
+        return true;
     }
 
     private static bool TestSessions()
