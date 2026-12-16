@@ -366,7 +366,21 @@ public sealed class V2ScreenSession : IAsyncDisposable
             return;
         }
 
-        var key = new PressedKey(command.VirtualKey, command.ScanCode, command.Extended, command.System);
+        // Обобщаем коды сторон: SendInput ждёт VK_SHIFT/VK_CONTROL/VK_MENU, а сторона клавиши
+        // передаётся скан-кодом. Клиент это уже делает, но старый клиент может прислать 0xA0…0xA5.
+        var normalizedVirtualKey = command.VirtualKey switch
+        {
+            0xA0 or 0xA1 => (ushort)0x10,
+            0xA2 or 0xA3 => (ushort)0x11,
+            0xA4 or 0xA5 => (ushort)0x12,
+            _ => command.VirtualKey,
+        };
+
+        Log.Debug($"[{_address}] клавиша vk=0x{normalizedVirtualKey:X2} scan=0x{command.ScanCode:X2} " +
+                  $"{command.Action}{(command.Extended ? " extended" : string.Empty)}",
+            nameof(V2ScreenSession));
+
+        var key = new PressedKey(normalizedVirtualKey, command.ScanCode, command.Extended, command.System);
         if (command.Action == KeyAction.Down)
         {
             _pressedKeys.Add(key);

@@ -159,7 +159,17 @@ public sealed class KeyboardCapture : IDisposable
             return;
         }
 
-        var key = (ushort)virtualKey;
+        // Модификаторы отправляем обобщённым кодом: SendInput не принимает VK_LSHIFT/VK_RSHIFT
+        // (0xA0/0xA1) как виртуальный код, а сторона клавиши различается скан-кодом (0x2A/0x36).
+        // Раньше правый Shift уходил как 0xA1 и не срабатывал нигде — ни на рабочем столе, ни
+        // на защищённом.
+        var key = (ushort)(virtualKey switch
+        {
+            0xA0 or 0xA1 => VirtualShift,
+            0xA2 or 0xA3 => VirtualControl,
+            0xA4 or 0xA5 => VirtualMenu,
+            _ => virtualKey,
+        });
         // Расширенность: что сказал хук, плюс наша таблица (для клавиш, которые зависят от неё
         // жёстко: правые модификаторы, стрелки, навигация, Win, NumpadEnter).
         var info = ((ushort)scanCode, extended || IsExtended(virtualKey), IsSystem(virtualKey));

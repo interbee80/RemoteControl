@@ -30,6 +30,12 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
     /// <summary>Предел затухания между попытками запуска.</summary>
     private const int MaxBackoffMs = 30_000;
 
+    /// <summary>
+    /// Сколько ждём возвращения сеанса, прежде чем остановить сервер экрана. Выход пользователя
+    /// убирает сеанс на мгновение — убивать из-за этого сервер нельзя.
+    /// </summary>
+    private static readonly TimeSpan SessionGapTolerance = TimeSpan.FromSeconds(20);
+
     private readonly string _hostExecutable;
     private readonly CancellationTokenSource _cts = new();
 
@@ -38,6 +44,10 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
     private DateTime _lastStartUtc = DateTime.MinValue;
     private int _startFailures;
     private bool _useSystemToken;
+
+    /// <summary>Когда сеанс пропал; null — сеанс на месте.</summary>
+    private DateTime? _sessionMissingSinceUtc;
+    private bool _waitingLogged;
 
     /// <param name="hostExecutable">Программа сервера экрана; по умолчанию — текущий exe.</param>
     /// <param name="preferSystemToken">
@@ -100,6 +110,23 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
 
         if (session is null)
         {
+            // Выход пользователя — это короткий провал: сеанс на мгновение «не находится», а
+            // затем возвращается на экран входа. Раньше именно здесь сервер экрана убивался, и у
+            // клиента картинка замирала с разрывом связи. Даём сеансу вернуться.
+            _sessionMissingSinceUtc ??= DateTime.UtcNow;
+            if (DateTime.UtcNow - _sessionMissingSinceUtc.Value < SessionGapTolerance)
+            {
+                if (!_waitingLogged)
+                {
+                    _waitingLogged = true;
+                    Log.Info($"Сеанс недоступен (выход пользователя?) — жду до " +
+                             $"{SessionGapTolerance.TotalSeconds:F0} с, сервер экрана не останавливаю.",
+                        nameof(V2SessionSupervisor));
+                }
+
+                return;
+            }
+
             if (alive || Volatile.Read(ref _currentSessionId) >= 0)
             {
                 Log.Info("Интерактивного сеанса нет — сервер экрана остановлен.", nameof(V2SessionSupervisor));
@@ -109,6 +136,9 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
             Volatile.Write(ref _currentSessionId, -1);
             return;
         }
+
+        _sessionMissingSinceUtc = null;
+        _waitingLogged = false;
 
         if (alive && Volatile.Read(ref _currentSessionId) == session.SessionId)
         {

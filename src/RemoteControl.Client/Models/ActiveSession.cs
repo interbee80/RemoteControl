@@ -43,6 +43,15 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     /// <summary>Последний вид курсора с сервера; null — ещё ни одного не приходило.</summary>
     private CursorType? _remoteCursorShape;
 
+    /// <summary>Параметры входа последнего подключения — чтобы переподключиться после разрыва.</summary>
+    private LoginCommand? _lastLogin;
+
+    /// <summary>Сколько попыток переподключения уже сделано — сбрасывается при успехе.</summary>
+    private int _reconnectAttempts;
+
+    /// <summary>Окно/сеанс закрывают сами — переподключаться не нужно.</summary>
+    private bool _closing;
+
     private V2ViewSession? _session;
     private WriteableBitmap? _bitmap;
     private long _shownVersion = -1;
@@ -273,6 +282,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
         _session = session;
         session.ScreenChanged += OnScreenChanged;
+        _lastLogin = login;
         session.Closed += OnClosed;
         session.ConfigChanged += OnConfigChanged;
         session.CursorShapeChanged += OnCursorShapeChanged;
@@ -535,8 +545,65 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         dispatcher?.BeginInvoke(() =>
         {
             IsConnected = false;
-            Status = $"Сеанс завершён: {reason}";
+
+            // Выход пользователя на сервере убивает процесс сервера экрана вместе с сеансом:
+            // связь рвётся, а картинка остаётся замершей. Вместо «сеанс завершён» пробуем
+            // переподключиться сами — сервер поднимется в том же сеансе на экране входа.
+            var reconnect = !_closing && _lastLogin is not null && _reconnectAttempts < 5;
+            Status = reconnect
+                ? $"Соединение разорвано: {reason}. Переподключаюсь…"
+                : $"Сеанс завершён: {reason}";
+
+            if (reconnect)
+            {
+                _ = ReconnectAsync(reason);
+            }
         });
+    }
+
+    /// <summary>
+    /// Переподключение после неожиданного разрыва (например, выход пользователя на сервере).
+    /// </summary>
+    private async Task ReconnectAsync(string reason)
+    {
+        if (_closing || _lastLogin is null || _reconnectAttempts >= 5)
+        {
+            return;
+        }
+
+        _reconnectAttempts++;
+        ShowStatus($"Переподключаюсь (попытка {_reconnectAttempts} из 5)…", 8);
+
+        // Пауза растёт: серверу нужно время подняться в сеансе после выхода пользователя.
+        await Task.Delay(TimeSpan.FromSeconds(Math.Min(2 * _reconnectAttempts, 8))).ConfigureAwait(true);
+        if (_closing)
+        {
+            return;
+        }
+
+        var (session, error) = await V2ViewSession.ConnectAsync(Host, Port, _lastLogin,
+            CancellationToken.None).ConfigureAwait(true);
+        if (session is null || error is not null)
+        {
+            ShowStatus($"Переподключиться не удалось: {error}", 8);
+            _ = ReconnectAsync(reason);
+            return;
+        }
+
+        var previous = _session;
+        _session = session;
+        session.ConfigChanged += OnConfigChanged;
+        session.CursorShapeChanged += OnCursorShapeChanged;
+        session.Closed += OnClosed;
+        if (previous is not null)
+        {
+            await previous.DisposeAsync().ConfigureAwait(true);
+        }
+
+        _reconnectAttempts = 0;
+        IsConnected = true;
+        ShowStatus("Соединение восстановлено.", 5);
+        Log.Info("Соединение восстановлено после разрыва", nameof(ActiveSession));
     }
 
     private void Render()
@@ -639,6 +706,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _closing = true;
         _timer.Stop();
         _configTimer.Stop();
         _keyboard.Dispose();
