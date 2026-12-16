@@ -100,9 +100,9 @@ public sealed class ServerPresenceMonitor : IAsyncDisposable
         var summary = string.Join(", ", targets.Select(connection => connection.Presence switch
         {
             ServerPresence.Online => $"«{connection.Caption}» в сети" +
-                                     (string.IsNullOrEmpty(connection.ServerVersionText)
+                                     (string.IsNullOrEmpty(connection.ServerVersion)
                                          ? string.Empty
-                                         : $" ({connection.ServerVersionText})"),
+                                         : $" ({connection.ServerVersion})"),
             ServerPresence.Offline => $"«{connection.Caption}» не отвечает",
             _ => $"«{connection.Caption}» {connection.Presence}",
         }));
@@ -119,11 +119,11 @@ public sealed class ServerPresenceMonitor : IAsyncDisposable
             if (answer is null)
             {
                 connection.Presence = ServerPresence.Offline;
-                connection.ServerVersionText = string.Empty;
+                connection.ServerVersion = string.Empty;
                 return;
             }
 
-            connection.ServerVersionText = answer.Response.ServerVersion;
+            connection.ServerVersion = answer.Response.ServerVersion;
             connection.Presence = ServerPresence.Online;
         }
         catch (OperationCanceledException)

@@ -18,7 +18,6 @@ public sealed class SavedConnection : ObservableObject
     private string _password = string.Empty;
     private ClientLoginType _loginType = ClientLoginType.ServerPassword;
     private ServerPresence _presence = ServerPresence.Unknown;
-    private string _serverVersionText = string.Empty;
     private string _serverVersion = string.Empty;
     private string _userName = string.Empty;
 
@@ -197,24 +196,12 @@ public sealed class SavedConnection : ObservableObject
         }
     }
 
-    /// <summary>Версия сервера, полученная из ответа на обнаружение (пусто, пока не ответил).</summary>
-    public string ServerVersionText
-    {
-        get => _serverVersionText;
-        set
-        {
-            if (SetProperty(ref _serverVersionText, value))
-            {
-                OnPropertyChanged(nameof(PresenceText));
-            }
-        }
-    }
 
     /// <summary>Подпись состояния для подсказки на плитке.</summary>
     public string PresenceText => Presence switch
     {
         ServerPresence.Online => string.IsNullOrEmpty(ServerVersion)
-            ? string.IsNullOrEmpty(ServerVersionText) ? "ПК в сети" : $"ПК в сети, сервер {ServerVersionText}"
+            ? "ПК в сети"
             : $"ПК в сети, сервер {ServerVersion}",
         ServerPresence.Ping => "Проверяю…",
         ServerPresence.Offline => "Не отвечает",

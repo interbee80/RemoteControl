@@ -58,6 +58,7 @@
                                     <TextBlock Text="{Binding Caption}" Style="{StaticResource ConnectionCaption}"
                                                Foreground="{Binding Presence, Converter={StaticResource PresenceBrush}}"/>
                                     <TextBlock Text="{Binding Address}" Style="{StaticResource ConnectionAddress}"/>
+                                    <TextBlock Text="{Binding ServerVersion}" Style="{StaticResource ConnectionAddress}"/>
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
