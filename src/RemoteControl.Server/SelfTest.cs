@@ -66,6 +66,7 @@ public static class SelfTest
             ("Настройка канала v2: частота и качество меняются на ходу", TestLiveChannelConfig),
             ("Видео v2: экран, кадр, тайлы и курсор", TestVideoCommands),
             ("Видео v2: опорный кадр не гасит картинку и не сбрасывает нумерацию", TestKeyFrameKeepsPicture),
+            ("Курсор v2: вид курсора распознан и уходит клиенту", TestCursorReporting),
             ("Соединения данных v2: привязка по токену", TestDataConnections),
             ("Видео v2 по сокету: кадры, тайлы и сборка картинки", TestVideoStreaming),
             ("Обновление v2: заявка, куски и защита от двух клиентов", TestUpdateCoordinator),
@@ -1935,6 +1936,105 @@ public static class SelfTest
             $"нумерация после смены настроек началась с {third.Begin.FrameId}, ожидалось {lastFrameId + 1}");
         Assert(receiver.ApplyBegin(third.Begin), "кадр после смены настроек отброшен приёмником");
         return true;
+    }
+
+    /// <summary>
+    /// Курсор сервера уходит клиенту отдельными командами: вид (по нему клиент ставит такой же
+    /// указатель) и положение в долях области экрана.
+    /// </summary>
+    /// <remarks>
+    /// Раньше курсор не передавался никак: в картинку он не впечатывается (захват идёт без него),
+    /// а команды `VideoCursorShape`/`VideoCursorUpdate` сервер просто не слал — клиент показывал
+    /// свою стрелку, каким бы ни был курсор на сервере. Проверяется и распознавание вида
+    /// (дескрипторы стандартных курсоров системы), и то, что команды действительно уходят в поток
+    /// видео вместе с кадрами.
+    /// </remarks>
+    private static bool TestCursorReporting() => RunCursorReportingAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunCursorReportingAsync()
+    {
+        // 1. Распознавание вида: система отдаёт дескриптор, он обязан узнаваться.
+        var reporter = new V2.CursorReporter();
+        Assert(reporter.KnownShapes >= 14, $"опознано видов курсора: {reporter.KnownShapes}, ожидалось не меньше 14");
+        Assert(reporter.TryRead(out var current, out _, out var screenX, out var screenY),
+            "текущий курсор рабочего стола не прочитан");
+        Assert(Enum.IsDefined<CursorType>(current), $"вид курсора вне перечисления: {current}");
+        Assert(screenX >= 0 && screenY >= 0, $"положение курсора странное: {screenX},{screenY}");
+
+        // 2. Команды курсора уходят в поток видео: слушаем настоящее соединение.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        TcpClient? clientTcp = null;
+        TcpClient? serverTcp = null;
+        CommandProtocol? client = null;
+        V2.V2ScreenSession? session = null;
+
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            clientTcp = new TcpClient { NoDelay = true };
+            await clientTcp.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+            serverTcp = await listener.AcceptTcpClientAsync(cts.Token);
+
+            var tokens = new SessionTokenRegistry();
+            session = new V2.V2ScreenSession(serverTcp.GetStream(), tokens, PasswordHasher.Hash("Курсор-1"),
+                "самотест курсора", null, 10, null, null, null, null, cts.Token);
+
+            var shapes = new ConcurrentQueue<CursorType>();
+            var updates = new ConcurrentQueue<(ushort X, ushort Y, bool Visible)>();
+            var gotShape = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gotUpdate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // Соединение видео: вход не нужен, привязка открывает поток, а курсор идёт вместе с ним.
+            client = new ClientCommandProtocol();
+            await client.Init(clientTcp.GetStream(), cts.Token);
+            client.Recv += (type, data) =>
+            {
+                if (type == CommandType.VideoCursorShape &&
+                    BaseCommandData.TryDecode<VideoCursorShapeCommand>(data, out var shape, out _) &&
+                    shape is not null)
+                {
+                    shapes.Enqueue(shape.CursorType);
+                    gotShape.TrySetResult(true);
+                }
+                else if (type == CommandType.VideoCursorUpdate &&
+                         BaseCommandData.TryDecode<VideoCursorUpdateCommand>(data, out var update, out _) &&
+                         update is not null)
+                {
+                    updates.Enqueue((update.X, update.Y, update.Visible));
+                    gotUpdate.TrySetResult(true);
+                }
+            };
+
+            var ticket = tokens.Issue("самотест-курсора");
+            await client.Send(new BindCommand(DataStreamKind.Video, ticket.Token), cts.Token);
+
+            Assert(await gotShape.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token),
+                "сервер не прислал вид курсора");
+            Assert(await gotUpdate.Task.WaitAsync(TimeSpan.FromSeconds(15), cts.Token),
+                "сервер не прислал положение курсора");
+
+            Assert(shapes.All(shape => Enum.IsDefined(shape)), "пришёл неизвестный вид курсора");
+            Assert(updates.All(update => update.X <= 65535 && update.Y <= 65535),
+                "положение курсора вышло за пределы 0…65535");
+
+            // Кадры при этом тоже идут — курсор не занял их место в потоке.
+            // Курсор идёт своим ритмом: за пару секунд сообщений должно стать больше одного,
+            // иначе это не передача положения, а случайное совпадение.
+            var before = updates.Count;
+            await Task.Delay(1200, cts.Token);
+            Assert(updates.Count > before, "положение курсора перестало обновляться после первого сообщения");
+            return true;
+        }
+        finally
+        {
+            if (client is not null) { await client.DisposeAsync(); }
+            if (session is not null) { await session.DisposeAsync(); }
+            clientTcp?.Dispose();
+            serverTcp?.Dispose();
+            listener.Stop();
+        }
     }
 
     private static bool TestVideoCommands()

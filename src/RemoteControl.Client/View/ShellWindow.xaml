@@ -106,6 +106,7 @@
                             </Border>
                             <Border Style="{StaticResource ScreenHost}">
                                 <Image Source="{Binding Image}" Style="{StaticResource ScreenImage}"
+                                       Cursor="{Binding RemoteCursor}"
                                        Focusable="True"
                                        GotKeyboardFocus="OnScreenGotFocus" LostKeyboardFocus="OnScreenLostFocus"
                                        MouseMove="OnScreenMouseMove" MouseDown="OnScreenMouseDown" MouseUp="OnScreenMouseUp"

@@ -60,6 +60,7 @@ public sealed class ScreenVideoSource : IDisposable
 
         var info = ScreenInfoProvider.Query(_captureAllMonitors);
         var capture = ScreenInfoProvider.CaptureRectangle(info);
+        LastCaptureRect = capture;
         var geometryChanged = _lastInfo is null || !ScreenInfoProvider.IsSameGeometry(_lastInfo, info) ||
                               _lastCapture != capture;
 
@@ -81,6 +82,12 @@ public sealed class ScreenVideoSource : IDisposable
 
     /// <summary>Номер поколения геометрии, к которому относится последний кадр.</summary>
     public ushort GeometryId => _geometryId;
+
+    /// <summary>
+    /// Область рабочего стола, которая попадает в кадр (в координатах экрана). Нужна, чтобы
+    /// перевести положение курсора в доли 0…65535 — так же, как это делается для ввода.
+    /// </summary>
+    public Rectangle LastCaptureRect { get; private set; }
 
     private static DesktopKind ToDesktopKind(ScreenInfoDto info)
     {

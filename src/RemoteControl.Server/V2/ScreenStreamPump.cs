@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using RemoteControl.Core.Diagnostics;
+using RemoteControl.Core.Protocol.V2.Commands.CommandData;
+using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Protocol.V2.Extensions;
 using RemoteControl.Core.Protocol.V2.Interfaces;
 using RemoteControl.Core.Video.V2;
@@ -22,9 +24,22 @@ public sealed class ScreenStreamPump : IDisposable
     private readonly ScreenVideoSource _source;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
+    private readonly CursorReporter _cursor = new();
+
     private VideoFrameEncoder _encoder;
     private int _frameRate;
     private double _nextFrameDueMs;
+
+    /// <summary>Частота сообщений о курсоре (кадров в секунду), из настройки канала.</summary>
+    private int _cursorRate = 10;
+
+    /// <summary>Передавать ли курсор отдельными командами (иначе его не видно вовсе).</summary>
+    private bool _cursorEnabled = true;
+
+    private double _nextCursorDueMs;
+
+    /// <summary>Последний отправленный вид курсора: повторно один и тот же не шлём.</summary>
+    private CursorType? _lastCursorShape;
 
     /// <param name="protocol">Соединение данных, привязанное к потоку видео.</param>
     /// <param name="source">Источник кадров.</param>
@@ -58,6 +73,45 @@ public sealed class ScreenStreamPump : IDisposable
         _encoder = new VideoFrameEncoder(settings, nextFrameId);
         _frameRate = Math.Clamp(frameRate, 1, 60);
         _nextFrameDueMs = 0;
+    }
+
+    /// <summary>Меняет частоту и включённость сообщений о курсоре (тоже на ходу).</summary>
+    public void ApplyCursorSettings(bool enabled, int cursorRate)
+    {
+        _cursorEnabled = enabled;
+        _cursorRate = Math.Clamp(cursorRate, 1, 60);
+        _nextCursorDueMs = 0;
+    }
+
+    /// <summary>
+    /// Отправляет вид курсора (если сменился) и его положение в долях области захвата.
+    /// Вид меняется редко, положение — постоянно, поэтому вид уходит только по изменению.
+    /// </summary>
+    private async Task SendCursorAsync(CancellationToken cancellationToken)
+    {
+        var rect = _source.LastCaptureRect;
+        if (rect.Width <= 0 || rect.Height <= 0)
+        {
+            return;
+        }
+
+        if (!_cursor.TryRead(out var shape, out var visible, out var screenX, out var screenY))
+        {
+            return;
+        }
+
+        if (_lastCursorShape != shape)
+        {
+            _lastCursorShape = shape;
+            await _protocol.Send(new VideoCursorShapeCommand(shape), cancellationToken).ConfigureAwait(false);
+        }
+
+        // Координаты нормализуем к области захвата: область может быть не одна и начинаться
+        // с отрицательных значений (монитор слева от главного).
+        var x = (ushort)Math.Clamp((screenX - rect.Left) * 65535.0 / rect.Width, 0, 65535);
+        var y = (ushort)Math.Clamp((screenY - rect.Top) * 65535.0 / rect.Height, 0, 65535);
+        await _protocol.Send(new VideoCursorUpdateCommand(x, y, visible), cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Гоняет поток, пока соединение не закроется или не отменят.</summary>
@@ -95,6 +149,14 @@ public sealed class ScreenStreamPump : IDisposable
                 {
                     await _protocol.Send(_source.DescribeScreen(), cancellationToken).ConfigureAwait(false);
                     _encoder.Reset();
+                }
+
+                // Курсор идёт своим ритмом: он нужен чаще описания экрана, но реже кадров —
+                // иначе указатель дёргался бы вслед за JPEG-тайлами.
+                if (_cursorEnabled && now >= _nextCursorDueMs)
+                {
+                    _nextCursorDueMs = now + (1000.0 / _cursorRate);
+                    await SendCursorAsync(cancellationToken).ConfigureAwait(false);
                 }
 
                 var encoded = _encoder.Encode(frame, _source.GeometryId, forceKeyFrame: geometryChanged);

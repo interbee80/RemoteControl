@@ -72,6 +72,11 @@ public static partial class User32
     [DllImport(Dll)]
     public static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
 
+    /// <summary>Стандартный курсор системы: <c>LoadCursor(IntPtr.Zero, (IntPtr)IDC_ARROW)</c>.</summary>
+    [DllImport(Dll, SetLastError = true)]
+    public static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr cursorName);
+
+
     [StructLayout(LayoutKind.Sequential)]
     public struct ICONINFO
     {

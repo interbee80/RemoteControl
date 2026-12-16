@@ -71,6 +71,15 @@ public sealed class V2ViewSession : IAsyncDisposable
     public Task RequestConfigAsync(CancellationToken cancellationToken)
         => _control.Send(new ConfigSetCommand(new TransferConfig()), cancellationToken);
 
+    /// <summary>
+    /// Сервер сообщил вид курсора. Клиент применяет его к своему указателю: стрелка, текстовый,
+    /// рука, изменение размера — тот же вид, что у курсора на сервере.
+    /// </summary>
+    public event Action<CursorType>? CursorShapeChanged;
+
+    /// <summary>Положение курсора в долях 0…65535 области экрана и признак «виден».</summary>
+    public event Action<ushort, ushort, bool>? CursorMoved;
+
     /// <summary>Соединение закрыто.</summary>
     public event Action<string>? Closed;
 
@@ -318,6 +327,22 @@ public sealed class V2ViewSession : IAsyncDisposable
                 if (BaseCommandData.TryDecode<VideoFrameTileCommand>(data, out var tile, out _) && tile is not null)
                 {
                     Receiver.ApplyTile(tile);
+                }
+
+                break;
+
+            case CommandType.VideoCursorShape:
+                if (BaseCommandData.TryDecode<VideoCursorShapeCommand>(data, out var shape, out _) && shape is not null)
+                {
+                    CursorShapeChanged?.Invoke(shape.CursorType);
+                }
+
+                break;
+
+            case CommandType.VideoCursorUpdate:
+                if (BaseCommandData.TryDecode<VideoCursorUpdateCommand>(data, out var cursor, out _) && cursor is not null)
+                {
+                    CursorMoved?.Invoke(cursor.X, cursor.Y, cursor.Visible);
                 }
 
                 break;

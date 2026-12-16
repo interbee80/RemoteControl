@@ -32,6 +32,9 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     private int _jpegQuality = 70;
     private bool _applyingConfig;
     private string _configStatus = "Канал: неизвестно";
+    private System.Windows.Input.Cursor? _remoteCursor;
+    /// <summary>Последний вид курсора с сервера; null — ещё ни одного не приходило.</summary>
+    private CursorType? _remoteCursorShape;
 
     private V2ViewSession? _session;
     private WriteableBitmap? _bitmap;
@@ -134,6 +137,16 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Курсор удалённого экрана: вид берётся с сервера, чтобы указатель в области сеанса был
+    /// таким же, как на удалённой машине (текстовый над полем ввода, рука над ссылкой и так далее).
+    /// </summary>
+    public System.Windows.Input.Cursor? RemoteCursor
+    {
+        get => _remoteCursor;
+        private set => SetProperty(ref _remoteCursor, value);
+    }
+
     /// <summary>Что сейчас с каналом — для строки состояния.</summary>
     public string ConfigStatus
     {
@@ -185,6 +198,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         session.ScreenChanged += OnScreenChanged;
         session.Closed += OnClosed;
         session.ConfigChanged += OnConfigChanged;
+        session.CursorShapeChanged += OnCursorShapeChanged;
         IsConnected = true;
         Status = "Ожидание кадров…";
         Log.Info($"Подключено к {Host}:{Port} ({LoginCommandFactory.Describe(login.LoginType)})", nameof(ActiveSession));
@@ -244,6 +258,49 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
             Log.Warn($"Настройка канала не отправлена: {ex.Message}", nameof(ActiveSession));
         }
     }
+
+    /// <summary>
+    /// Сервер сообщил вид курсора: ставим такой же своему указателю в области экрана. Вид
+    /// приходит только при изменении, поэтому лишних присвоений нет.
+    /// </summary>
+    private void OnCursorShapeChanged(CursorType shape)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        dispatcher?.BeginInvoke(() =>
+        {
+            // Сравниваем с null в том числе: первое сообщение обязано примениться, даже если
+            // вид совпал с тем, что стоит по умолчанию.
+            if (_remoteCursorShape == shape)
+            {
+                return;
+            }
+
+            _remoteCursorShape = shape;
+            RemoteCursor = ToCursor(shape);
+            Log.Debug($"Курсор удалённого экрана: {shape}", nameof(ActiveSession));
+        });
+    }
+
+    /// <summary>Вид курсора протокола → системный курсор клиента.</summary>
+    private static System.Windows.Input.Cursor ToCursor(CursorType shape) => shape switch
+    {
+        CursorType.IBeam => System.Windows.Input.Cursors.IBeam,
+        CursorType.Wait => System.Windows.Input.Cursors.Wait,
+        CursorType.AppStarting => System.Windows.Input.Cursors.AppStarting,
+        CursorType.Cross => System.Windows.Input.Cursors.Cross,
+        CursorType.UpArrow => System.Windows.Input.Cursors.UpArrow,
+        CursorType.SizeNWSE => System.Windows.Input.Cursors.SizeNWSE,
+        CursorType.SizeNESW => System.Windows.Input.Cursors.SizeNESW,
+        CursorType.SizeWE => System.Windows.Input.Cursors.SizeWE,
+        CursorType.SizeNS => System.Windows.Input.Cursors.SizeNS,
+        CursorType.SizeAll => System.Windows.Input.Cursors.SizeAll,
+        CursorType.No => System.Windows.Input.Cursors.No,
+        CursorType.Hand => System.Windows.Input.Cursors.Hand,
+        CursorType.Help => System.Windows.Input.Cursors.Help,
+
+        // Стрелка и неизвестный вид: своим курсором приложения сервер с нами пока не делится.
+        _ => System.Windows.Input.Cursors.Arrow,
+    };
 
     /// <summary>
     /// Сервер прислал действующую настройку: показываем её значения без повторной отправки —
@@ -465,6 +522,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         session.ScreenChanged -= OnScreenChanged;
         session.Closed -= OnClosed;
         session.ConfigChanged -= OnConfigChanged;
+        session.CursorShapeChanged -= OnCursorShapeChanged;
         await session.DisposeAsync();
         IsConnected = false;
     }

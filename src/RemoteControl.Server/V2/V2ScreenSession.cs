@@ -666,6 +666,11 @@ public sealed class V2ScreenSession : IAsyncDisposable
 
         _source = new ScreenVideoSource();
         _pump = new ScreenStreamPump(_protocol, _source, _defaultSettings, _defaultFrameRate);
+
+        // Курсор клиенту нужен отдельными командами: в картинку он не впечатывается, поэтому
+        // без них указатель остаётся стрелкой, какой бы вид ни был у курсора на сервере.
+        _pump.ApplyCursorSettings(_config.CursorEnabled ?? true, _config.CursorRate ?? 10);
+
         _pumpTask = Task.Run(() => _pump.RunAsync(_cts.Token), CancellationToken.None);
     }
 
@@ -694,6 +699,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         if (_pump is not null)
         {
             _pump.ApplySettings(BuildSettings(_config), _config.FrameRate ?? _defaultFrameRate);
+            _pump.ApplyCursorSettings(_config.CursorEnabled ?? true, _config.CursorRate ?? 10);
         }
 
         Log.Info($"[{_address}] канал: кадров {_config.FrameRate}, JPEG {_config.JpegQuality}",
