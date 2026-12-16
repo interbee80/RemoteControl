@@ -23,7 +23,7 @@ public partial class ConnectionEditorWindow : Window
     {
         _edit = edit;
         InitializeComponent();
-        this.Ext();
+        this.UseDarkTitleBar();
         DataContext = edit;
     }
 

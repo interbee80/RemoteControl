@@ -1,6 +1,6 @@
 using System.Windows.Controls;
 
-namespace RemoteControl.Client.Extension;
+namespace RemoteControl.Client.Interactive;
 
 /// <summary>
 /// Захват указателя в области удалённого экрана.

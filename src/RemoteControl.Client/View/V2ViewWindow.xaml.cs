@@ -1,6 +1,8 @@
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Client.Services;
+using Microsoft.Extensions.DependencyInjection;
 using RemoteControl.Client.Extension;
+using RemoteControl.Client.Interactive;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -32,13 +34,13 @@ public partial class V2ViewWindow : Window
     private bool _connecting;
     private readonly KeyboardCapture _keyboard = new();
 
-    private readonly ClientServices _services;
+    private readonly IMouseClip _mouseClip;
 
-    private V2ViewWindow(ClientServices services, string host, int port, string password)
+    private V2ViewWindow(IMouseClip mouseClip, string host, int port, string password)
     {
-        _services = services;
+        _mouseClip = mouseClip;
         InitializeComponent();
-        this.Ext();
+        this.UseDarkTitleBar();
 
         if (!string.IsNullOrWhiteSpace(host))
         {
@@ -73,7 +75,7 @@ public partial class V2ViewWindow : Window
         {
             _timer.Stop();
             _keyboard.Dispose();
-            _services.MouseClip.Release();
+            _mouseClip.Release();
             await ShutdownSessionAsync();
         };
     }
@@ -104,8 +106,8 @@ public partial class V2ViewWindow : Window
 
     /// <summary>Создаёт окно: пустые адрес и пароль означают «спросить у пользователя».</summary>
     public static V2ViewWindow Create(string? host = null, int port = 0, string? password = null,
-        ClientServices? services = null)
-        => new(services ?? new ClientServices(), host ?? string.Empty, port, password ?? string.Empty);
+        IServiceProvider? services = null)
+        => new(services?.GetService(typeof(IMouseClip)) as IMouseClip ?? new MouseClip(), host ?? string.Empty, port, password ?? string.Empty);
 
 
     private async void OnConnectClick(object sender, RoutedEventArgs e) => await ConnectAsync();
@@ -175,7 +177,7 @@ public partial class V2ViewWindow : Window
     private void OnScreenLostFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         _keyboard.Disable();
-        _services.MouseClip.Release();
+        _mouseClip.Release();
     }
 
     private void OnScreenMouseMove(object sender, MouseEventArgs e)
@@ -199,7 +201,7 @@ public partial class V2ViewWindow : Window
         _keyboard.Enable();
         if (_keyboard.IsEnabled)
         {
-            _services.MouseClip.Clip(ScreenImage);
+            _mouseClip.Clip(ScreenImage);
         }
         e.Handled = true;
     }

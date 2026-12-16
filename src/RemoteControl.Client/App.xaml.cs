@@ -1,5 +1,9 @@
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Extensions.DependencyInjection;
+using RemoteControl.Client.Interactive;
+using RemoteControl.Client.Services;
+using RemoteControl.Client.ViewModels;
 using RemoteControl.Client.View;
 using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Util;
@@ -28,7 +32,7 @@ public partial class App : Application
         if (V2ViewWindow.TryParse(e.Args, out var viewHost, out var viewPort, out var viewPassword))
         {
             ShutdownMode = ShutdownMode.OnMainWindowClose;
-            var quick = V2ViewWindow.Create(viewHost, viewPort, viewPassword);
+            var quick = V2ViewWindow.Create(viewHost, viewPort, viewPassword, _services);
             MainWindow = quick;
             quick.Show();
             return;
@@ -36,9 +40,9 @@ public partial class App : Application
 
         // Обычный запуск: оболочка со списком подключений и вкладками текущих.
         ShutdownMode = ShutdownMode.OnMainWindowClose;
-        // Композиционный корень: зависимости собираются здесь и раздаются окнам.
-        var services = new ClientServices();
-        var shellWindow = new ShellWindow(services);
+        // Контейнер зависимостей: собирается один раз на приложение.
+        _services = BuildServices();
+        var shellWindow = _services.GetRequiredService<ShellWindow>();
         MainWindow = shellWindow;
         shellWindow.Show();
 
@@ -129,4 +133,25 @@ public partial class App : Application
         Log.Shutdown();
         base.OnExit(e);
     }
+    /// <summary>Контейнер зависимостей приложения — единая точка сборки.</summary>
+    private IServiceProvider? _services;
+
+    /// <summary>
+    /// Собирает зависимости клиента. Окна и модели получают их через конструктор: ни статических
+    /// помощников, ни создания сервисов на месте.
+    /// </summary>
+    private static ServiceProvider BuildServices()
+    {
+        var services = new ServiceCollection();
+
+        services.AddSingleton<IMouseClip, MouseClip>();
+        services.AddSingleton<ILoginCommandFactory, LoginCommandFactory>();
+        services.AddSingleton<IEmbeddedUpdatePackage, EmbeddedUpdatePackage>();
+
+        services.AddTransient<ShellViewModel>();
+        services.AddTransient<ShellWindow>();
+
+        return services.BuildServiceProvider();
+    }
+
 }

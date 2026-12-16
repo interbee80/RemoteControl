@@ -502,6 +502,25 @@ Windows выполняет `SendSAS` **вхолостую**, не бросая �
 (защищённый стол); чтобы переключить раскладку удалённой машины, комбинация должна дойти до неё —
 это отдельное решение, пока не делаем.
 
+### Клиент: зависимости через Microsoft.Extensions.DependencyInjection
+
+Статические классы клиента заменены контейнером. `ClientServices` (ручной композиционный корень)
+удалён: его роль выполняет `ServiceCollection` в `App.xaml.cs`. Регистрации: `IMouseClip` →
+`MouseClip`, `ILoginCommandFactory` → `LoginCommandFactory`, `IEmbeddedUpdatePackage` →
+`EmbeddedUpdatePackage`, плюс `ShellViewModel`, `ShellWindow` (transient). Окна получают
+зависимости конструктором, `V2ViewWindow` — через фабрику с `IServiceProvider`.
+
+**Важно про восстановление пакета:** источники NuGet на машине не настроены
+(`dotnet nuget list source` — «Источники не найдены»), поэтому `dotnet restore` без `--source`
+не находит пакет, хотя он лежит в локальном кеше. Проверенная команда:
+
+```powershell
+dotnet restore src\RemoteControl.Client\RemoteControl.Client.csproj --source "$env:USERPROFILE\.nuget\packages"
+```
+
+Если сборка на чистой машине начнёт падать на NU1100 — сначала настроить источник NuGet
+(в `nuget.config` или через `dotnet nuget add source`), иначе пакет не восстановится.
+
 ### Задача: удаление протокола v1 (пошаговый план)
 
 Решение владельца проекта: v1 удаляется целиком. Звук и сведения об устройствах сохраняются вне

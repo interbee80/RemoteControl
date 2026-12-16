@@ -28,7 +28,8 @@ public static partial class WindowChrome
     /// HWND ещё не существует, поэтому атрибут ставится сразу после его создания
     /// (SourceInitialized); для уже открытого окна — немедленно.
     /// </summary>
-    public static void UseDarkTitleBar(Window window)
+    public static void UseDarkTitleBar<T>(this T window) 
+        where T : Window
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763))
         {

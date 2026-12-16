@@ -4,7 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using RemoteControl.Core.Diagnostics;
 
-namespace RemoteControl.Client.Extension;
+namespace RemoteControl.Client.Interactive;
 
 /// <summary>
 /// Запирает курсор в области экрана, пока ввод захвачен.

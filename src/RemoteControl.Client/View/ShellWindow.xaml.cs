@@ -3,7 +3,9 @@ using System.Windows.Controls;
 using RemoteControl.Client.Models;
 using RemoteControl.Client.Services;
 using RemoteControl.Client.ViewModels;
+using Microsoft.Extensions.DependencyInjection;
 using RemoteControl.Client.Extension;
+using RemoteControl.Client.Interactive;
 using System.Windows;
 using System.Windows.Input;
 
@@ -25,27 +27,25 @@ public partial class ShellWindow : Window
     /// <summary>Сеансы, за снятием захвата которых окно уже следит.</summary>
     private readonly HashSet<ActiveSession> _captureWatched = [];
 
-    private readonly ClientServices _services;
+    private readonly IMouseClip _mouseClip;
 
-    public ShellWindow(ClientServices services)
+    public ShellWindow(IMouseClip mouseClip, ShellViewModel viewModel)
     {
-        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _mouseClip = mouseClip ?? throw new ArgumentNullException(nameof(mouseClip));
+        ArgumentNullException.ThrowIfNull(viewModel);
         InitializeComponent();
-        this.Ext();
+        this.UseDarkTitleBar();
 
-        _viewModel = new ShellViewModel(services.LoginCommandFactory, services.UpdatePackage)
-        {
-            // Модель просит параметры — окно показывает диалог: модель остаётся без окон.
-            RequestConnectionEdit = existing => ConnectionEditorWindow.Show(this, existing),
-        };
+        _viewModel = viewModel;
+        _viewModel.RequestConnectionEdit = existing => ConnectionEditorWindow.Show(this, existing);
 
         DataContext = _viewModel;
 
         // Смена вкладки, уход окна в фон и закрытие — курсор освобождается вместе с захватом.
-        Deactivated += (_, _) => _services.MouseClip.Release();
+        Deactivated += (_, _) => _mouseClip.Release();
         Closed += async (_, _) =>
         {
-            _services.MouseClip.Release();
+            _mouseClip.Release();
             await _viewModel.ShutdownAsync();
         };
     }
@@ -65,7 +65,7 @@ public partial class ShellWindow : Window
         if (sender is Image { DataContext: ActiveSession session })
         {
             session.ReleaseKeyboard();
-            _services.MouseClip.Release();
+            _mouseClip.Release();
         }
     }
 
@@ -106,7 +106,7 @@ public partial class ShellWindow : Window
         // локальных окнах, и «перетаскивание» на удалённой машине обрывается.
         if (session.KeyboardCaptured)
         {
-            _services.MouseClip.Clip(image);
+            _mouseClip.Clip(image);
         }
 
         // Выход по Ctrl+Alt+Shift+Q снимает захват у сеанса, а курсор отпускает окно: следим
@@ -117,7 +117,7 @@ public partial class ShellWindow : Window
             {
                 if (!captured)
                 {
-                    _services.MouseClip.Release();
+                    _mouseClip.Release();
                 }
             };
         }
