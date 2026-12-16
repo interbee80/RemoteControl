@@ -205,11 +205,18 @@ public sealed class KeyboardCapture : IDisposable
                  $"{(info.Item2 ? " extended" : string.Empty)}" +
                  $"{(info.Item3 ? " system" : string.Empty)}" +
                  $"{(down ? " Down" : " Up")}" +
-                 $"{(text > 0 ? $" символ «{(char)text}»" : string.Empty)}", nameof(KeyboardCapture));
+                 $"{(text > 0 ? $" символ «{(char)text}»" : string.Empty)}" +
+                 $" shift={(_shift ? "хук" : IsPressed(0x10, 0xA0, 0xA1) ? "опрос" : "нет")}" +
+                 $" caps={(_capsLock ? "хук" : (Core.Win32.User32.GetKeyState(0x14) & 0x0001) != 0 ? "опрос" : "нет")}",
+            nameof(KeyboardCapture));
 
         KeySent?.Invoke(new KeyCommand(key, info.Item1,
             down ? KeyAction.Down : KeyAction.Up, info.Item2, info.Item3, text));
     }
+
+    /// <summary>Нажата ли любая из клавиш (по опросу системы — второй источник состояния).</summary>
+    private static bool IsPressed(params int[] virtualKeys)
+        => virtualKeys.Any(virtualKey => (Core.Win32.User32.GetAsyncKeyState(virtualKey) & 0x8000) != 0);
 
     /// <summary>
     /// Символ, который даёт клавиша при текущем состоянии клавиатуры клиента. Ноль, если клавиша
@@ -224,22 +231,22 @@ public sealed class KeyboardCapture : IDisposable
             // локально, очередь потока их не видит, и состояние отвечало «Shift отпущен» даже
             // когда он был зажат — из-за этого любые буквы уходили строчными.
             var state = new byte[256];
-            if (_shift)
+            if (_shift || IsPressed(0x10, 0xA0, 0xA1))
             {
                 state[0x10] = 0x80;
             }
 
-            if (_ctrl)
+            if (_ctrl || IsPressed(0x11, 0xA2, 0xA3))
             {
                 state[0x11] = 0x80;
             }
 
-            if (_alt)
+            if (_alt || IsPressed(0x12, 0xA4, 0xA5))
             {
                 state[0x12] = 0x80;
             }
 
-            if (_capsLock)
+            if (_capsLock || (Core.Win32.User32.GetKeyState(0x14) & 0x0001) != 0)
             {
                 state[0x14] = 0x01;
             }
