@@ -988,7 +988,10 @@ public static class SelfTest
             var client = new V2.RelayCommandProtocol();
 
             var pong = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            client.Recv += (type, data) =>
+
+            // Именно событие обо всех командах: служебный понг до Recv не доходит, и раньше
+            // версия сервера из-за этого не появлялась на клиенте.
+            client.CommandReceived += (type, data) =>
             {
                 if (type == CommandType.Pong &&
                     BaseCommandData.TryDecode<PongCommand>(data, out var decoded, out _) && decoded is not null)

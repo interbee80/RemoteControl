@@ -40,6 +40,22 @@ public sealed class V2ViewSession : IAsyncDisposable
         _video.Recv += OnVideoCommand;
         _control.Recv += OnControlCommand;
 
+        // Понг с версией сервера: служебные команды до Recv не доходят, поэтому слушаем событие
+        // обо всех командах и фильтруем по типу.
+        _control.CommandReceived += (type, data) =>
+        {
+            if (type != CommandType.Pong)
+            {
+                return;
+            }
+
+            if (BaseCommandData.TryDecode<PongCommand>(data, out var pong, out _) &&
+                pong is not null && pong.ServerVersion.Length > 0)
+            {
+                ServerVersionReceived?.Invoke(pong.ServerVersion);
+            }
+        };
+
         // Пинг держит сеанс живым: сервер закрывает соединение, если команды не приходят
         // дольше своего порога простоя.
         _ = KeepAliveAsync();
@@ -245,12 +261,6 @@ public sealed class V2ViewSession : IAsyncDisposable
     /// <summary>Команды управляющего соединения: ответы про обновление и состояние канала.</summary>
     private void OnControlCommand(CommandType type, byte[] data)
     {
-        if (type == CommandType.Pong &&
-            BaseCommandData.TryDecode<PongCommand>(data, out var pong, out _) &&
-            pong is not null && pong.ServerVersion.Length > 0)
-        {
-            ServerVersionReceived?.Invoke(pong.ServerVersion);
-        }
 
         if (type == CommandType.UpdateDecision &&
             BaseCommandData.TryDecode<UpdateDecisionCommand>(data, out var decision, out _))

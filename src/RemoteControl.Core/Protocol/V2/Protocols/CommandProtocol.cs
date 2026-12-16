@@ -76,6 +76,13 @@ public abstract class CommandProtocol : IProtocol
     private readonly object _recvGate = new();
     private CommandReceivedHandler? _recvHandler;
 
+    /// <summary>
+    /// Пришла любая команда — до разбора и до проверки политики. Подписчику доступны тип и данные,
+    /// поэтому он сам решает, что ему важно: клиенту так нужен, например, понг с версией сервера —
+    /// служебные команды до обычного обработчика не доходят.
+    /// </summary>
+    public event CommandReceivedHandler? CommandReceived;
+
     /// <inheritdoc />
     /// <remarks>
     /// Подписка отдаёт и то, что уже пришло до неё: команда, отправленная сразу после
@@ -300,6 +307,11 @@ public abstract class CommandProtocol : IProtocol
                 }
 
                 LastReceivedUtc = DateTime.UtcNow;
+
+                // Событие обо всех командах: до обработчика служебные не доходят, а подписчику
+                // они нужны (например, понг с версией сервера).
+                CommandReceived?.Invoke(type, data);
+
                 Interlocked.Increment(ref _receivedCommands);
                 Interlocked.Add(ref _receivedBytes, length + CommandFraming.HeaderSize);
                 RemoteControlMetrics.RecordCommand(type, CommandFlow.Received, length);
