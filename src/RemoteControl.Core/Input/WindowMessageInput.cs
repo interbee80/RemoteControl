@@ -45,7 +45,7 @@ public static class WindowMessageInput
     /// Возвращает <c>false</c>, если окно не найдено или сообщения не приняты.
     /// </summary>
     public static bool TrySend(IReadOnlyList<InputRecord> records, System.Drawing.Rectangle sourceRect,
-        out string error)
+        ModifierState modifiers, out string error)
     {
         ArgumentNullException.ThrowIfNull(records);
         error = string.Empty;
@@ -65,7 +65,7 @@ public static class WindowMessageInput
         var sent = 0;
         foreach (var record in records)
         {
-            if (!TrySendOne(record, sourceRect, mouseWindow, keyboardWindow))
+            if (!TrySendOne(record, sourceRect, mouseWindow, keyboardWindow, modifiers))
             {
                 error = $"окно «{Describe(mouseWindow)}» не приняло запись {record.Kind}";
                 return false;
@@ -80,7 +80,7 @@ public static class WindowMessageInput
     }
 
     private static bool TrySendOne(InputRecord record, System.Drawing.Rectangle sourceRect,
-        IntPtr mouseWindow, IntPtr keyboardWindow)
+        IntPtr mouseWindow, IntPtr keyboardWindow, ModifierState modifiers)
     {
         switch (record.Kind)
         {
@@ -115,15 +115,14 @@ public static class WindowMessageInput
             {
                 var message = (record.Flags & InputFlags.SystemKey) != 0 ? WM_SYSKEYDOWN : WM_KEYDOWN;
                 var ok = User32.PostMessage(keyboardWindow, message, new IntPtr(record.ScanCode), MakeKeyLParam(record));
-                if (record.TextChar is > 0 and < 0x20)
-                {
-                    return ok;
-                }
 
-                // Текст отдельным сообщением: окно входа XAML-овое и ждёт именно WM_CHAR.
-                if (ok && record.TextChar > 0)
+                // Текст отдельным сообщением: окно входа и запрос UAC ждут именно WM_CHAR.
+                // Символ считаем сами по состоянию Shift/Caps — сообщения состояние клавиатуры
+                // не меняют, и иначе заглавные и символы верхнего регистра не набираются.
+                var character = modifiers.ToChar((ushort)record.Data1, record.ScanCode);
+                if (ok && character > 0)
                 {
-                    User32.PostMessage(keyboardWindow, WM_CHAR, new IntPtr(record.TextChar), MakeKeyLParam(record));
+                    User32.PostMessage(keyboardWindow, WM_CHAR, new IntPtr(character), MakeKeyLParam(record));
                 }
 
                 return ok;

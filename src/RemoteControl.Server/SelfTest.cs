@@ -736,12 +736,42 @@ public static class SelfTest
         Assert(injected, $"ввод не внедрён: {injectError}");
         Assert(injector.EventsInjected > 0, "счётчик внедрённых событий не вырос");
 
+        // Модификаторы для сообщений: Shift и Caps должны давать заглавные, иначе на экране
+        // входа и в UAC не набрать пароль с заглавными буквами. Проверяем без привязки к
+        // латинице: символ считается в раскладке сервера (на машине с русской раскладкой
+        // VK_A даёт «ф»), и важно, что Shift поднимает регистр именно этой буквы.
+        var modifiers = new Core.Input.ModifierState();
+        var letterKey = (ushort)0x41;
+        var letterScan = (ushort)0x1E;
+        var plain = modifiers.ToChar(letterKey, letterScan);
+        Assert(plain > 0, "буква не дала символа без Shift");
+        Assert(plain == char.ToLowerInvariant((char)plain),
+            $"без Shift буква дала заглавную «{(char)plain}»");
+
+        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyDown, 0x10, 0x2A, false, false,
+            Environment.TickCount));
+        Assert(modifiers.Shift, "Shift не учтён в состоянии модификаторов");
+        var shifted = modifiers.ToChar(letterKey, letterScan);
+        Assert(shifted > 0, "буква не дала символа с Shift");
+        Assert(shifted != plain && char.ToUpperInvariant((char)shifted) == char.ToUpperInvariant((char)plain),
+            $"с Shift буква дала «{(char)shifted}» вместо заглавной «{char.ToUpperInvariant((char)plain)}»");
+
+        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyUp, 0x10, 0x2A, false, false,
+            Environment.TickCount));
+        Assert(!modifiers.Shift, "отпускание Shift не учтено");
+        Assert(modifiers.ToChar(letterKey, letterScan) == plain, "после отпускания Shift символ не вернулся");
+
+        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyDown, 0x14, 0x3A, false, false,
+            Environment.TickCount));
+        Assert(modifiers.CapsLock, "Caps Lock не учтён");
+        Assert(modifiers.ToChar(letterKey, letterScan) == shifted,
+            "с Caps Lock буква не дала заглавную");
         // Доставка сообщениями окну: на обычном рабочем столе тоже должна работать, иначе
         // запасной путь для защищённого стола нечем проверить.
         var byMessages = Core.Input.WindowMessageInput.TrySend(new List<Core.Input.InputRecord>
         {
             Core.Input.InputRecord.MouseMove(500, 500, Environment.TickCount),
-        }, new Rectangle(0, 0, 1920, 1080), out var messageError);
+        }, new Rectangle(0, 0, 1920, 1080), new Core.Input.ModifierState(), out var messageError);
         Assert(byMessages || !string.IsNullOrEmpty(messageError),
             "доставка сообщениями окна молчит: ни результата, ни причины");
         // Проверка результата: указатель после внедрения обязан оказаться там, куда просили, —

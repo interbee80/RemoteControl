@@ -240,6 +240,12 @@ public static partial class User32
     [DllImport(Dll, CharSet = CharSet.Unicode)]
     public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder className, int maxCount);
 
+
+    /// <summary>Клавиша и состояние Shift/Caps → символ в указанной раскладке.</summary>
+    [DllImport(Dll, CharSet = CharSet.Unicode)]
+    public static extern int ToUnicodeEx(uint virtualKey, uint scanCode, byte[] keyboardState,
+        [Out] char[] buffer, int bufferSize, uint flags, IntPtr layout);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct GUITHREADINFO
     {

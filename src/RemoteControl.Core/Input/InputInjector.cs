@@ -23,6 +23,9 @@ public sealed class InputInjector
     /// </summary>
     private readonly DesktopAttachedThread _thread = new("input-injection");
 
+    /// <summary>Состояние Shift/Caps по пришедшим событиям: нужно для символов в сообщениях окна.</summary>
+    private readonly ModifierState _modifiers = new();
+
     /// <summary>О блокировке ввода уже сказали — не повторяем на каждое движение.</summary>
     private bool _blockedReported;
 
@@ -67,6 +70,13 @@ public sealed class InputInjector
     private bool InjectOnThread(List<InputRecord> records, System.Drawing.Rectangle sourceRect, out string error)
     {
         error = string.Empty;
+
+        // Состояние модификаторов ведём до отправки: по нему считается символ для WM_CHAR.
+        foreach (var record in records)
+        {
+            _modifiers.Observe(record);
+        }
+
         lock (_gate)
         {
             _buffer.Clear();
@@ -113,7 +123,7 @@ public sealed class InputInjector
                 // SendInput на защищённом столе может быть запрещён полностью. Тогда доставляем
                 // ввод сообщениями окну, которое на этом столе принимает ввод (экран входа, UAC).
                 if (!string.Equals(_thread.DesktopName, DesktopAccess.DefaultDesktop, StringComparison.OrdinalIgnoreCase) &&
-                    WindowMessageInput.TrySend(records, sourceRect, out var windowError))
+                    WindowMessageInput.TrySend(records, sourceRect, _modifiers, out var windowError))
                 {
                     EventsInjected += records.Count;
                     LastError = null;

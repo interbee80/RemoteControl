@@ -1,4 +1,5 @@
 using System.Drawing;
+using RemoteControl.Core.Diagnostics;
 using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
 using RemoteControl.Core.Protocol.V1;
@@ -35,6 +36,10 @@ public sealed class ScreenVideoSource : IDisposable
     private ScreenInfoDto? _lastInfo;
     private Rectangle _lastCapture;
     private string _lastDesktopName = DesktopAccess.DefaultDesktop;
+
+    /// <summary>Рабочий стол, смену на который ещё подтверждаем следующим кадром.</summary>
+    private string? _pendingDesktopName;
+    private int _pendingDesktopFrames;
 
     /// <param name="captureAllMonitors">Захватывать весь виртуальный стол (все мониторы).</param>
     /// <param name="scale">Масштаб изображения (1.0 — без масштабирования).</param>
@@ -92,13 +97,41 @@ public sealed class ScreenVideoSource : IDisposable
         });
         error = captureError;
 
-        // Смена рабочего стола (UAC, экран входа и обратно) — это другой экран: клиенту нужен
-        // новый опорный кадр, иначе он будет показывать старую картинку поверх новой.
-        if (desktopChanged ||
-            !string.Equals(_lastDesktopName, _grabber.LastDesktopName, StringComparison.OrdinalIgnoreCase))
+        // Смена рабочего стола (UAC, экран входа и обратно) — это другой экран: клиенту нужны
+        // новое описание и опорный кадр, иначе он показывает старую картинку поверх новой.
+        //
+        // Но это не смена геометрии: имя входного стола может «мигать» (OpenInputDesktop то
+        // открывается, то нет), а каждый новый GeometryId означает сброс кодировщика и полный
+        // кадр. На 15 кадрах в секунду это лавина трафика, и картинка у клиента замирает.
+        // Поэтому смену подтверждаем двумя кадрами подряд и номер геометрии не трогаем.
+        var desktopName = _grabber.LastDesktopName;
+        if (string.Equals(desktopName, _lastDesktopName, StringComparison.OrdinalIgnoreCase))
         {
-            _lastDesktopName = _grabber.LastDesktopName;
-            _geometryId++;
+            _pendingDesktopName = null;
+            _pendingDesktopFrames = 0;
+        }
+        else if (string.Equals(desktopName, _pendingDesktopName, StringComparison.OrdinalIgnoreCase))
+        {
+            _pendingDesktopFrames++;
+            if (_pendingDesktopFrames >= 2)
+            {
+                Log.Info($"Рабочий стол сменился на «{desktopName}» — отправляю опорный кадр",
+                    nameof(ScreenVideoSource));
+                _lastDesktopName = desktopName;
+                _pendingDesktopName = null;
+                _pendingDesktopFrames = 0;
+                geometryChanged = true;
+            }
+        }
+        else
+        {
+            _pendingDesktopName = desktopName;
+            _pendingDesktopFrames = 1;
+        }
+
+        if (desktopChanged)
+        {
+            // Размер кадра изменился — опорный кадр нужен независимо от смены стола.
             geometryChanged = true;
         }
 
