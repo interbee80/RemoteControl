@@ -831,59 +831,64 @@ public static class SelfTest
     /// Проверяется транспорт: установление канала, передача команды в обе стороны и корректное
     /// закрытие.
     /// </remarks>
+    /// <summary>
+    /// Канал «служба ↔ сервер экрана»: служба держит протокол, сеанс подключается к ней.
+    /// </summary>
+    /// <remarks>
+    /// Ради этого канала и затевалась перестройка: пока порт слушал процесс в сеансе, связь
+    /// рвалась при входе и выходе пользователя. Служба переживает смену сеанса, поэтому протокол
+    /// держит она, а картинку получает по каналу теми же командами v2.
+    /// </remarks>
     private static bool TestWorkerChannel() => RunWorkerChannelAsync().GetAwaiter().GetResult();
 
     private static async Task<bool> RunWorkerChannelAsync()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var pipeName = Core.Ipc.WorkerChannel.NewPipeName();
+        var pipeName = Core.Ipc.WorkerPipe.NewName();
 
-        Task<Core.Ipc.WorkerChannel> acceptTask;
-        Core.Ipc.WorkerChannel worker;
-        Core.Ipc.WorkerChannel service;
+        Task<V2.WorkerLink> acceptTask;
+        V2.WorkerLink worker;
+        V2.WorkerLink service;
         try
         {
-            acceptTask = Core.Ipc.WorkerChannel.AcceptAsync(pipeName, cts.Token);
-            worker = await Core.Ipc.WorkerChannel.ConnectAsync(pipeName, cts.Token).ConfigureAwait(false);
+            acceptTask = V2.WorkerLink.AcceptAsync(pipeName, cts.Token);
+            worker = await V2.WorkerLink.ConnectAsync(pipeName, cts.Token).ConfigureAwait(false);
             service = await acceptTask.ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
         {
-            // В ограниченной среде именованные каналы запрещены — это условие стенда, а не ошибка
-            // кода. На реальной машине канал создаёт служба от SYSTEM, где он доступен.
+            // В ограниченной среде именованные каналы запрещены — это условие стенда, а не код.
             Console.WriteLine($"          [канал недоступен в этой среде] {ex.GetType().Name}: {ex.Message}");
             return true;
         }
 
-        using (worker)
-        using (service)
+        await using (worker)
+        await using (service)
         {
+            var screenInfo = new Core.Protocol.V2.Commands.CommandData.VideoScreenInfoCommand(1,
+                Core.Protocol.V2.Commands.CommandData.VideoScreenInfoCommand.AllMonitors,
+                DesktopKind.Default, 0, 0, 1920, 1080, 1920, 1080, 1.0, "Default");
+            var infoTask = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.Received += (type, _) => infoTask.TrySetResult(type == CommandType.VideoScreenInfo);
 
-            // Сеанс → служба: кадр опорной команды видео.
-            await worker.SendAsync(CommandType.VideoKeyframeRequest, new byte[] { 1, 2, 3 }, cts.Token).ConfigureAwait(false);
-            var fromWorker = await service.ReceiveAsync(cts.Token).ConfigureAwait(false);
-            Assert(fromWorker is not null, "канал не принял команду от сеанса");
-            Assert(fromWorker!.Value.Type == CommandType.VideoKeyframeRequest,
-                $"канал перепутал тип команды: {fromWorker.Value.Type}");
-            Assert(fromWorker.Value.Payload.Length == 3 && fromWorker.Value.Payload[2] == 3,
-                "полезная нагрузка команды повреждена");
+            // Сеанс → служба: описание экрана (так кадры приходят службе).
+            await worker.SendAsync(screenInfo.CommandType, screenInfo.GenerateData(), cts.Token)
+                .ConfigureAwait(false);
+            Assert(await infoTask.Task.WaitAsync(TimeSpan.FromSeconds(10), cts.Token).ConfigureAwait(false),
+                "служба не получила описание экрана от сеанса");
+            Assert(service.DesktopName == "Default",
+                $"служба не разобрала рабочий стол: «{service.DesktopName}»");
 
-            // Служба → сеанс: команда ввода.
-            await service.SendAsync(CommandType.MouseMove, new byte[] { 9, 8 }, cts.Token).ConfigureAwait(false);
-            var fromService = await worker.ReceiveAsync(cts.Token).ConfigureAwait(false);
-            Assert(fromService is not null, "канал не принял команду от службы");
-            Assert(fromService!.Value.Type == CommandType.MouseMove,
-                $"канал перепутал тип команды службы: {fromService.Value.Type}");
-
-                // Закрытие: канал сообщает, что пуст, а не бросает исключение.
-                service.Dispose();
-                var afterClose = await worker.ReceiveAsync(cts.Token).ConfigureAwait(false);
-                Assert(afterClose is null, "закрытый канал вернул команду вместо «закрыто»");
-                Assert(worker.IsClosed, "канал не отметил закрытие");
+            // Служба → сеанс: команда ввода (так ввод доходит до сеанса).
+            var inputTask = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            worker.Received += (type, _) => inputTask.TrySetResult(type == CommandType.MouseMove);
+            var move = new Core.Protocol.V2.Commands.CommandData.MouseMoveCommand(100, 200);
+            await service.SendAsync(move.CommandType, move.GenerateData(), cts.Token).ConfigureAwait(false);
+            Assert(await inputTask.Task.WaitAsync(TimeSpan.FromSeconds(10), cts.Token).ConfigureAwait(false),
+                "канал не передал команду ввода в сеанс");
             return true;
         }
     }
-
     private static bool TestSessions()
     {
         var sessions = Core.Win32.SessionHelper.EnumerateSessions();

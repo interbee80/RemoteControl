@@ -168,6 +168,7 @@ public abstract class CommandProtocol : IProtocol
         return Task.CompletedTask;
     }
 
+
     /// <inheritdoc />
     public async Task Send(CommandType type, ReadOnlyMemory<byte> data,
         CancellationToken cancellationToken = default)
