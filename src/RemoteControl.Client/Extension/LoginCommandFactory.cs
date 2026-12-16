@@ -2,7 +2,7 @@ using RemoteControl.Client.Models;
 using RemoteControl.Core.Protocol.V2.Commands.CommandData;
 using RemoteControl.Core.Protocol.V2.Enums;
 
-namespace RemoteControl.Client.Services;
+namespace RemoteControl.Client.Extension;
 
 /// <summary>
 /// Превращает сохранённое подключение в команду входа: способ входа и его данные выбираются
@@ -13,13 +13,13 @@ namespace RemoteControl.Client.Services;
 /// форматом команды. Держать такое в модели подключения значило бы научить её протоколу, а в
 /// команде — знание про хранение паролей и ключей.
 /// </remarks>
-public sealed class LoginCommandFactory : ILoginCommandFactory
+public static class SavedConnectionExtension
 {
     /// <summary>
     /// Собирает команду входа. Возвращает <c>null</c> с причиной, если данных не хватает или
     /// файл-ключ в списке подключений испорчен.
     /// </summary>
-    public LoginCommand? TryCreate(SavedConnection connection, out string error)
+    public static LoginCommand? TryCreate(this SavedConnection connection, out string error)
     {
         ArgumentNullException.ThrowIfNull(connection);
         error = string.Empty;
@@ -69,14 +69,12 @@ public sealed class LoginCommandFactory : ILoginCommandFactory
     }
 
     /// <summary>Подпись способа входа для журнала и строки состояния.</summary>
-    public string Describe(LoginType loginType) => DescribeForLog(loginType);
-
-    /// <summary>Подпись способа входа без создания фабрики — для журнала в моделях.</summary>
-    public static string DescribeForLog(LoginType loginType) => loginType switch
+    public static string Describe(this LoginType loginType) => loginType switch
     {
         LoginType.ServerPassword => "по паролю сервера",
         LoginType.WindowsAccount => "по учётной записи ПК",
         LoginType.KeyFile => "по файлу-ключу",
-        _ => loginType.ToString(),
+        _ => loginType.ToString()
     };
+
 }

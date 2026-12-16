@@ -2,6 +2,7 @@ using RemoteControl.Client.Models;
 using RemoteControl.Client.Services;
 using RemoteControl.Core.Mvvm;
 using System.Collections.ObjectModel;
+using RemoteControl.Client.Extension;
 using RemoteControl.Core.Diagnostics;
 
 namespace RemoteControl.Client.ViewModels;
@@ -28,12 +29,10 @@ public sealed class ShellViewModel : ObservableObject
     private string _status = "Готово";
     private bool _isConnecting;
 
-    private readonly ILoginCommandFactory _loginCommandFactory;
     private readonly IEmbeddedUpdatePackage _updatePackage;
 
-    public ShellViewModel(ILoginCommandFactory loginCommandFactory, IEmbeddedUpdatePackage updatePackage)
+    public ShellViewModel(IEmbeddedUpdatePackage updatePackage)
     {
-        _loginCommandFactory = loginCommandFactory ?? throw new ArgumentNullException(nameof(loginCommandFactory));
         _updatePackage = updatePackage ?? throw new ArgumentNullException(nameof(updatePackage));
         // Сначала команды, потом выделение: сеттер выделения пересчитывает доступность команд.
         ConnectCommand = new RelayCommand(_ => _ = ConnectAsync(), _ => CanConnect);
@@ -154,7 +153,7 @@ public sealed class ShellViewModel : ObservableObject
 
         // Способ входа выбирает оператор в параметрах подключения: пароль сервера, учётная
         // запись ПК или файл-ключ. Команду собирает отдельное место, модель протокола не знает.
-        var login = _loginCommandFactory.TryCreate(target, out var loginError);
+        var login = target.TryCreate(out var loginError);
         if (login is null)
         {
             Status = $"Нет данных для входа: {loginError}.";
@@ -163,7 +162,7 @@ public sealed class ShellViewModel : ObservableObject
 
         _isConnecting = true;
         UpdateCommands();
-        Status = $"Подключение к {target.Address} ({_loginCommandFactory.Describe(login.LoginType)})…";
+        Status = $"Подключение к {target.Address} ({login.LoginType.Describe()})…";
 
         var session = new ActiveSession(target.Host, target.Port, NextTitle(target.Caption))
         {

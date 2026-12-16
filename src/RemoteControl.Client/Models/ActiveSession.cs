@@ -4,6 +4,7 @@ using RemoteControl.Core.Mvvm;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using RemoteControl.Client.Extension;
 using RemoteControl.Client.Services;
 using RemoteControl.Core.Diagnostics;
 
@@ -321,7 +322,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         HookSession(session);
         IsConnected = true;
         Status = "Ожидание кадров…";
-        Log.Info($"Подключено к {Host}:{Port} ({RemoteControl.Client.Services.LoginCommandFactory.DescribeForLog(login.LoginType)})", nameof(ActiveSession));
+        Log.Info($"Подключено к {Host}:{Port} ({login.LoginType.Describe()})", nameof(ActiveSession));
 
         // Спрашиваем, с чем сервер работает сейчас: ползунки должны показывать правду,
         // а не умолчания формата.

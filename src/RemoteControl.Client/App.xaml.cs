@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using RemoteControl.Client.Extension;
 using RemoteControl.Client.Interactive;
 using RemoteControl.Client.Services;
 using RemoteControl.Client.ViewModels;
@@ -145,7 +146,6 @@ public partial class App : Application
         var services = new ServiceCollection();
 
         services.AddSingleton<IMouseClip, MouseClip>();
-        services.AddSingleton<ILoginCommandFactory, LoginCommandFactory>();
         services.AddSingleton<IEmbeddedUpdatePackage, EmbeddedUpdatePackage>();
 
         services.AddTransient<ShellViewModel>();
