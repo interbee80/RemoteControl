@@ -36,6 +36,9 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
     /// </summary>
     private static readonly TimeSpan SessionGapTolerance = TimeSpan.FromSeconds(20);
 
+    /// <summary>Сколько терпим «процесс есть, порт молчит», прежде чем перезапустить.</summary>
+    private static readonly TimeSpan PortSilenceTolerance = TimeSpan.FromSeconds(10);
+
     private readonly string _hostExecutable;
     private readonly CancellationTokenSource _cts = new();
 
@@ -53,12 +56,26 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
     /// <param name="preferSystemToken">
     /// Запускать от SYSTEM: тогда доступен защищённый рабочий стол (UAC, экран входа).
     /// </param>
-    public V2SessionSupervisor(string? hostExecutable = null, bool preferSystemToken = true)
+    /// <param name="hostExecutable">Программа сервера экрана; по умолчанию — текущий exe.</param>
+    /// <param name="preferSystemToken">Запускать от SYSTEM: доступен защищённый рабочий стол.</param>
+    /// <param name="port">
+    /// Порт, который должен слушать сервер экрана. По нему проверяется не только «процесс жив»,
+    /// но и «он действительно принимает подключения»: после обновления или при занятом порте
+    /// процесс может жить, ничего не слушая, и тогда клиент видит мёртвый сервер.
+    /// </param>
+    public V2SessionSupervisor(string? hostExecutable = null, bool preferSystemToken = true, int port = 0)
     {
         _hostExecutable = hostExecutable ?? Environment.ProcessPath ??
             Path.Combine(AppContext.BaseDirectory, "RemoteControl.Server.exe");
         _useSystemToken = preferSystemToken;
+        _port = port;
     }
+
+    /// <summary>Проверка, что сервер экрана реально слушает порт.</summary>
+    private readonly int _port;
+
+    /// <summary>Когда заметили, что процесс жив, а порт не слушается.</summary>
+    private DateTime? _portSilentSinceUtc;
 
     /// <summary>Номер сеанса, в котором работает сервер экрана, или -1.</summary>
     public int CurrentSessionId => Volatile.Read(ref _currentSessionId);
@@ -142,8 +159,29 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
 
         if (alive && Volatile.Read(ref _currentSessionId) == session.SessionId)
         {
+            // Процесс жив, но порт может не слушаться: например, после обновления остался старый
+            // сервер экрана или порт занят. Раньше это выглядело как «служба работает, а сервер
+            // мёртв» — и не лечилось само. Теперь такой процесс перезапускается.
+            if (_port > 0 && !IsPortListening())
+            {
+                _portSilentSinceUtc ??= DateTime.UtcNow;
+                if (DateTime.UtcNow - _portSilentSinceUtc.Value > PortSilenceTolerance)
+                {
+                    Log.Warn($"Сервер экрана жив, но порт {_port} не слушается " +
+                             $"{PortSilenceTolerance.TotalSeconds:F0} с — перезапускаю.", nameof(V2SessionSupervisor));
+                    StopHost();
+                    _portSilentSinceUtc = null;
+                }
+            }
+            else
+            {
+                _portSilentSinceUtc = null;
+            }
+
             return;
         }
+
+        _portSilentSinceUtc = null;
 
         if (alive)
         {
@@ -194,6 +232,21 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
         Interlocked.Exchange(ref _currentProcessId, processId);
         Volatile.Write(ref _currentSessionId, session.SessionId);
         Log.Info($"Сервер экрана запущен в сеансе {session.SessionId}: PID {processId}", nameof(V2SessionSupervisor));
+    }
+
+    /// <summary>Слушает ли кто-нибудь порт сервера (проверка подключением, а не процессом).</summary>
+    private bool IsPortListening()
+    {
+        try
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            var connecting = client.ConnectAsync(System.Net.IPAddress.Loopback, _port);
+            return connecting.Wait(TimeSpan.FromMilliseconds(500)) && client.Connected;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private bool IsHostAlive()

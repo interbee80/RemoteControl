@@ -83,7 +83,18 @@ public static class V2ServiceMode
     /// </remarks>
     private static async Task RunServiceAsync(CancellationToken cancellationToken)
     {
-        await using var supervisor = new V2SessionSupervisor();
+        // Порт передаём супервизору: он проверяет не только «процесс жив», но и «порт слушается».
+        var supervisorPort = 0;
+        try
+        {
+            supervisorPort = V2ServiceConfig.LoadOrCreate().Config.Port;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Порт для контроля сервера экрана не прочитан: {ex.Message}", nameof(V2ServiceMode));
+        }
+
+        await using var supervisor = new V2SessionSupervisor(port: supervisorPort);
         Log.Info($"Служба {ServiceName}: сервер экрана работает в интерактивном сеансе.",
             nameof(V2ServiceMode));
         try
