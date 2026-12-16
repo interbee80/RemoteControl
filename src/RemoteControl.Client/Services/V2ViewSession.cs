@@ -80,6 +80,12 @@ public sealed class V2ViewSession : IAsyncDisposable
     /// <summary>Положение курсора в долях 0…65535 области экрана и признак «виден».</summary>
     public event Action<ushort, ushort, bool>? CursorMoved;
 
+    /// <summary>
+    /// Сервер ответил на пинг и сообщил свою версию. Версия нужна интерфейсу: показать её в списке
+    /// подключений и понять, стоит ли предлагать обновление.
+    /// </summary>
+    public event Action<string>? ServerVersionReceived;
+
     /// <summary>Соединение закрыто.</summary>
     public event Action<string>? Closed;
 
@@ -239,6 +245,13 @@ public sealed class V2ViewSession : IAsyncDisposable
     /// <summary>Команды управляющего соединения: ответы про обновление и состояние канала.</summary>
     private void OnControlCommand(CommandType type, byte[] data)
     {
+        if (type == CommandType.Pong &&
+            BaseCommandData.TryDecode<PongCommand>(data, out var pong, out _) &&
+            pong is not null && pong.ServerVersion.Length > 0)
+        {
+            ServerVersionReceived?.Invoke(pong.ServerVersion);
+        }
+
         if (type == CommandType.UpdateDecision &&
             BaseCommandData.TryDecode<UpdateDecisionCommand>(data, out var decision, out _))
         {

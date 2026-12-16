@@ -160,7 +160,11 @@ public sealed class ShellViewModel : ObservableObject
         UpdateCommands();
         Status = $"Подключение к {target.Address} ({LoginCommandFactory.Describe(login.LoginType)})…";
 
-        var session = new ActiveSession(target.Host, target.Port, NextTitle(target.Caption));
+        var session = new ActiveSession(target.Host, target.Port, NextTitle(target.Caption))
+        {
+            // Подключение передаём в сеанс: в него пишется версия сервера, полученная при пинге.
+            Source = target,
+        };
         Sessions.Add(session);
         ActiveSession = session;
 

@@ -19,6 +19,7 @@ public sealed class SavedConnection : ObservableObject
     private ClientLoginType _loginType = ClientLoginType.ServerPassword;
     private ServerPresence _presence = ServerPresence.Unknown;
     private string _serverVersionText = string.Empty;
+    private string _serverVersion = string.Empty;
     private string _userName = string.Empty;
 
     /// <summary>
@@ -178,6 +179,24 @@ public sealed class SavedConnection : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Версия сервера, полученная от него самого при пинге (Pong). Системное поле интерфейса:
+    /// в файле подключений не сохраняется, при старте пустое — версия узнаётся только у живого
+    /// сервера и к настройкам подключения не относится.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ServerVersion
+    {
+        get => _serverVersion;
+        set
+        {
+            if (SetProperty(ref _serverVersion, value))
+            {
+                OnPropertyChanged(nameof(PresenceText));
+            }
+        }
+    }
+
     /// <summary>Версия сервера, полученная из ответа на обнаружение (пусто, пока не ответил).</summary>
     public string ServerVersionText
     {
@@ -194,9 +213,9 @@ public sealed class SavedConnection : ObservableObject
     /// <summary>Подпись состояния для подсказки на плитке.</summary>
     public string PresenceText => Presence switch
     {
-        ServerPresence.Online => string.IsNullOrEmpty(ServerVersionText)
-            ? "ПК в сети"
-            : $"ПК в сети, сервер {ServerVersionText}",
+        ServerPresence.Online => string.IsNullOrEmpty(ServerVersion)
+            ? string.IsNullOrEmpty(ServerVersionText) ? "ПК в сети" : $"ПК в сети, сервер {ServerVersionText}"
+            : $"ПК в сети, сервер {ServerVersion}",
         ServerPresence.Ping => "Проверяю…",
         ServerPresence.Offline => "Не отвечает",
         _ => "Состояние неизвестно",

@@ -56,6 +56,8 @@ public static class SelfTest
             ("Ввод и захват: поток, привязанный к входному рабочему столу", TestDesktopAttachedWiring),
             ("Политика Ctrl+Alt+Del: значение SoftwareSASGeneration", TestSasPolicy),
             ("Смена языка: комбинация из настроек системы распознаётся", TestLayoutHotkey),
+            ("Pong: ответ на пинг несёт версию сервера", TestPongCarriesVersion),
+            ("Pong: версия доходит до клиента по живому каналу", TestPingPongCarriesVersion),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -940,6 +942,76 @@ public static class SelfTest
         Assert(layout.Length > 0, "текущая раскладка клиента не определена");
         Console.WriteLine($"          смена языка: {description}, текущая раскладка «{layout}»");
         return true;
+    }
+
+    /// <summary>
+    /// Pong сообщает версию сервера: клиент узнаёт её на каждом пинге и показывает в списке
+    /// подключений, не входя заново.
+    /// </summary>
+    private static bool TestPongCarriesVersion()
+    {
+        var pong = new PongCommand("2.1.31");
+        Assert(pong.ServerVersion == "2.1.31", "версия не сохранилась в команде Pong");
+
+        var data = pong.GenerateData();
+        Assert(BaseCommandData.TryDecode<PongCommand>(data, out var decoded, out var error) && decoded is not null,
+            $"Pong с версией не разбирается: {error}");
+        Assert(decoded!.ServerVersion == "2.1.31",
+            $"после разбора версия стала «{decoded.ServerVersion}»");
+
+        // По умолчанию подставляется версия этой сборки — тогда ответ актуален всегда.
+        var automatic = new PongCommand();
+        Assert(automatic.ServerVersion == Core.Util.BuildVersion.Current,
+            $"по умолчанию в Pong попадает «{automatic.ServerVersion}» вместо текущей версии");
+        return true;
+    }
+
+    /// <summary>
+    /// Пинг и понг по живому каналу: ответ обязан нести версию сервера и доходить до клиента.
+    /// </summary>
+    private static bool TestPingPongCarriesVersion() => RunPingPongAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunPingPongAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+            using var clientTcp = new TcpClient();
+            await clientTcp.ConnectAsync(IPAddress.Loopback, port, cts.Token).ConfigureAwait(false);
+            using var serverTcp = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
+
+            var server = new V2.RelayCommandProtocol();
+            await server.Init(serverTcp.GetStream(), cts.Token).ConfigureAwait(false);
+            var client = new V2.RelayCommandProtocol();
+
+            var pong = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.Recv += (type, data) =>
+            {
+                if (type == CommandType.Pong &&
+                    BaseCommandData.TryDecode<PongCommand>(data, out var decoded, out _) && decoded is not null)
+                {
+                    pong.TrySetResult(decoded.ServerVersion);
+                }
+            };
+
+            await client.Init(clientTcp.GetStream(), cts.Token).ConfigureAwait(false);
+            await client.Send(new PingCommand(), cts.Token).ConfigureAwait(false);
+
+            var version = await pong.Task.WaitAsync(TimeSpan.FromSeconds(10), cts.Token).ConfigureAwait(false);
+            Assert(version == Core.Util.BuildVersion.Current,
+                $"в ответе на пинг версия «{version}», ожидалась «{Core.Util.BuildVersion.Current}»");
+
+            await client.DisposeAsync().ConfigureAwait(false);
+            await server.DisposeAsync().ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            listener.Stop();
+        }
     }
 
     private static bool TestSessions()

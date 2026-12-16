@@ -62,6 +62,9 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     /// <summary>Окно/сеанс закрывают сами — переподключаться не нужно.</summary>
     private bool _closing;
 
+    /// <summary>Версия сервера, полученная при пинге.</summary>
+    private string _serverVersion = string.Empty;
+
     private V2ViewSession? _session;
     private WriteableBitmap? _bitmap;
     private long _shownVersion = -1;
@@ -198,6 +201,21 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         private set => SetProperty(ref _remoteCursor, value);
     }
 
+    /// <summary>
+    /// Версия сервера, полученная при пинге. Пусто, пока сервер не ответил.
+    /// </summary>
+    public string ServerVersion
+    {
+        get => _serverVersion;
+        private set => SetProperty(ref _serverVersion, value);
+    }
+
+    /// <summary>
+    /// Подключение из списка, к которому относится этот сеанс: в него пишется версия сервера.
+    /// Может быть <c>null</c> для быстрого просмотра из командной строки.
+    /// </summary>
+    public SavedConnection? Source { get; init; }
+
     /// <summary>Что сейчас с каналом — для строки состояния.</summary>
     public string ConfigStatus
     {
@@ -299,11 +317,8 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         }
 
         _session = session;
-        session.ScreenChanged += OnScreenChanged;
         _lastLogin = login;
-        session.Closed += OnClosed;
-        session.ConfigChanged += OnConfigChanged;
-        session.CursorShapeChanged += OnCursorShapeChanged;
+        HookSession(session);
         IsConnected = true;
         Status = "Ожидание кадров…";
         Log.Info($"Подключено к {Host}:{Port} ({LoginCommandFactory.Describe(login.LoginType)})", nameof(ActiveSession));
@@ -582,6 +597,41 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     }
 
     /// <summary>
+    /// Подписка на события сеанса — одна точка для первичного подключения и переподключения.
+    /// </summary>
+    /// <remarks>
+    /// Раньше подписки были расставлены по веткам, и версия сервера подписывалась только в
+    /// переподключении: при обычном подключении она не появлялась никогда.
+    /// </remarks>
+    private void HookSession(V2ViewSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        session.ScreenChanged += OnScreenChanged;
+        session.Closed += OnClosed;
+        session.ConfigChanged += OnConfigChanged;
+        session.CursorShapeChanged += OnCursorShapeChanged;
+
+        // Версия сервера приходит вместе с ответом на пинг: кладём её в подключение, чтобы
+        // интерфейс показывал живую версию. Поле системное, в файл подключений не сохраняется.
+        session.ServerVersionReceived += version =>
+        {
+            if (ServerVersion == version)
+            {
+                return;
+            }
+
+            ServerVersion = version;
+            if (Source is not null)
+            {
+                Source.ServerVersion = version;
+            }
+
+            Log.Info($"Версия сервера (из Pong): {version}", nameof(ActiveSession));
+        };
+    }
+
+    /// <summary>
     /// Переподключение после неожиданного разрыва (например, выход пользователя на сервере).
     /// </summary>
     private async Task ReconnectAsync(string reason)
@@ -635,9 +685,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
         var previous = _session;
         _session = session;
-        session.ConfigChanged += OnConfigChanged;
-        session.CursorShapeChanged += OnCursorShapeChanged;
-        session.Closed += OnClosed;
+        HookSession(session);
         if (previous is not null)
         {
             await previous.DisposeAsync().ConfigureAwait(true);

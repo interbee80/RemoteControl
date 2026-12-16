@@ -366,7 +366,14 @@ public abstract class CommandProtocol : IProtocol
                 return true;
 
             case CommandType.Pong:
-                // Ответ на наш пинг: обрабатывать нечего, живость уже отмечена временем приёма.
+                // Ответ на наш пинг: живость уже отмечена временем приёма. Но если сервер прислал
+                // данные, отдаём команду подписчикам: в Pong едет версия сервера, и клиент
+                // показывает её в списке подключений.
+                if (data.Length > 0)
+                {
+                    RaiseRecv(type, data);
+                }
+
                 return true;
 
             case CommandType.Bye:
