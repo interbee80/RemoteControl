@@ -124,6 +124,14 @@ public static class WindowMessageInput
                 // его в символ по своему состоянию клавиатуры, и текст задваивается (или
                 // получается разным при одинаковых нажатиях — «Shift работает непредсказуемо»).
                 var character = modifiers.ToChar((ushort)record.Data1, record.ScanCode, layout);
+
+                // Диагностика: видно, что именно ушло по клавише и с каким состоянием
+                // модификаторов. По этой строке понятно, почему не работает Shift.
+                Log.Debug($"Сообщения окна: vk=0x{(ushort)record.Data1:X2} scan=0x{record.ScanCode:X2} " +
+                          $"shift={(modifiers.Shift ? "да" : "нет")} caps={(modifiers.CapsLock ? "да" : "нет")} " +
+                          $"→ {(character > 0 ? $"«{(char)character}»" : "без символа")}, " +
+                          $"окно «{Describe(keyboardWindow)}»", nameof(WindowMessageInput));
+
                 if (character > 0)
                 {
                     return User32.PostMessage(keyboardWindow, WM_CHAR, new IntPtr(character),

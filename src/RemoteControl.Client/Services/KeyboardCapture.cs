@@ -173,6 +173,12 @@ public sealed class KeyboardCapture : IDisposable
             _pressed.Remove(key);
         }
 
+        // Диагностика отправки: по ней видно, уходит ли правая клавиша-модификатор и с каким
+        // скан-кодом. Без этого «не работает правый Shift» приходится угадывать.
+        Log.Debug($"Клавиша {(down ? "нажата" : "отпущена")}: vk=0x{key:X2} scan=0x{info.Item1:X2}" +
+                  $"{(info.Item2 ? " extended" : string.Empty)}" +
+                  $"{(info.Item3 ? " system" : string.Empty)}", nameof(KeyboardCapture));
+
         KeySent?.Invoke(new KeyCommand(key, info.Item1,
             down ? KeyAction.Down : KeyAction.Up, info.Item2, info.Item3));
     }
