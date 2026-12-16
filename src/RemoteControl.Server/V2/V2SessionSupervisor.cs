@@ -191,7 +191,8 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
         else if (Volatile.Read(ref _currentProcessId) > 0)
         {
             _startFailures++;
-            Log.Warn($"Процесс сервера экрана завершился (PID {CurrentProcessId}) — перезапуск.",
+            var exit = DescribeExit(CurrentProcessId);
+            Log.Warn($"Процесс сервера экрана завершился (PID {CurrentProcessId}{exit}) — перезапуск.",
                 nameof(V2SessionSupervisor));
         }
 
@@ -253,6 +254,25 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
         {
             // Занят — сервер слушает (наш или чужой, но порт в работе).
             return true;
+        }
+    }
+
+    /// <summary>Код завершения процесса — по нему видно, упал он или его закрыла система.</summary>
+    private static string DescribeExit(int processId)
+    {
+        if (processId <= 0)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return $", завершён: {process.HasExited}, код {process.ExitCode}";
+        }
+        catch (Exception ex)
+        {
+            return $", подробности недоступны: {ex.GetType().Name}";
         }
     }
 

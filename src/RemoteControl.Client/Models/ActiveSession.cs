@@ -49,6 +49,13 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     /// <summary>Сколько попыток переподключения уже сделано — сбрасывается при успехе.</summary>
     private int _reconnectAttempts;
 
+    /// <summary>
+    /// Сколько раз пробуем переподключиться. После входа пользователя и смены сеанса серверу
+    /// нужно время подняться в новом сеансе, поэтому пяти попыток мало: окно оставалось мёртвым
+    /// и приходилось закрывать вкладку руками.
+    /// </summary>
+    private const int MaxReconnectAttempts = 15;
+
     /// <summary>Окно/сеанс закрывают сами — переподключаться не нужно.</summary>
     private bool _closing;
 
@@ -552,7 +559,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
             // Выход пользователя на сервере убивает процесс сервера экрана вместе с сеансом:
             // связь рвётся, а картинка остаётся замершей. Вместо «сеанс завершён» пробуем
             // переподключиться сами — сервер поднимется в том же сеансе на экране входа.
-            var reconnect = !_closing && _lastLogin is not null && _reconnectAttempts < 5;
+            var reconnect = !_closing && _lastLogin is not null && _reconnectAttempts < MaxReconnectAttempts;
             Status = reconnect
                 ? $"Соединение разорвано: {reason}. Переподключаюсь…"
                 : $"Сеанс завершён: {reason}";
@@ -569,16 +576,16 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     /// </summary>
     private async Task ReconnectAsync(string reason)
     {
-        if (_closing || _lastLogin is null || _reconnectAttempts >= 5)
+        if (_closing || _lastLogin is null || _reconnectAttempts >= MaxReconnectAttempts)
         {
             return;
         }
 
         _reconnectAttempts++;
-        ShowStatus($"Переподключаюсь (попытка {_reconnectAttempts} из 5)…", 8);
+        ShowStatus($"Переподключаюсь (попытка {_reconnectAttempts} из {MaxReconnectAttempts})…", 8);
 
         // Пауза растёт: серверу нужно время подняться в сеансе после выхода пользователя.
-        await Task.Delay(TimeSpan.FromSeconds(Math.Min(2 * _reconnectAttempts, 8))).ConfigureAwait(true);
+        await Task.Delay(TimeSpan.FromSeconds(Math.Min(2 * _reconnectAttempts, 10))).ConfigureAwait(true);
         if (_closing)
         {
             return;
