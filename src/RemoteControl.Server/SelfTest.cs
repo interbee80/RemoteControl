@@ -58,6 +58,7 @@ public static class SelfTest
             ("Смена языка: комбинация из настроек системы распознаётся", TestLayoutHotkey),
             ("Pong: ответ на пинг несёт версию сервера", TestPongCarriesVersion),
             ("Pong: версия доходит до клиента по живому каналу", TestPingPongCarriesVersion),
+            ("Защищённый канал: обмен ключами, AES-128-GCM, отказ подмене", TestSecureChannel),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -1009,6 +1010,69 @@ public static class SelfTest
 
             await client.DisposeAsync().ConfigureAwait(false);
             await server.DisposeAsync().ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    /// <summary>
+    /// Защищённый канал: обмен ключами, шифрование в обе стороны и отказ при подмене кадра.
+    /// </summary>
+    private static bool TestSecureChannel() => RunSecureChannelAsync().GetAwaiter().GetResult();
+
+    private static async Task<bool> RunSecureChannelAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+            // Два независимых сеанса: ключи разных сессий обязаны отличаться.
+            var fingerprints = new List<string>();
+            for (var round = 0; round < 2; round++)
+            {
+                using var clientTcp = new TcpClient();
+                await clientTcp.ConnectAsync(IPAddress.Loopback, port, cts.Token).ConfigureAwait(false);
+                using var serverTcp = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
+
+                var serverTask = Core.Security.SecureChannelSession.HandshakeAsync(
+                    serverTcp.GetStream(), isServer: true, cts.Token);
+                var clientTask = Core.Security.SecureChannelSession.HandshakeAsync(
+                    clientTcp.GetStream(), isServer: false, cts.Token);
+                await Task.WhenAll(serverTask, clientTask).ConfigureAwait(false);
+
+                using var server = await serverTask.ConfigureAwait(false);
+                using var client = await clientTask.ConfigureAwait(false);
+
+                // Клиент → сервер.
+                var fromClient = client.Seal("привет с клиента"u8.ToArray());
+                Assert(server.TryOpen(fromClient, out var serverText), "сервер не расшифровал кадр клиента");
+                Assert(System.Text.Encoding.UTF8.GetString(serverText) == "привет с клиента",
+                    $"сервер получил «{System.Text.Encoding.UTF8.GetString(serverText)}»");
+
+                // Сервер → клиент.
+                var fromServer = server.Seal("ответ сервера"u8.ToArray());
+                Assert(client.TryOpen(fromServer, out var clientText), "клиент не расшифровал кадр сервера");
+                Assert(System.Text.Encoding.UTF8.GetString(clientText) == "ответ сервера",
+                    $"клиент получил «{System.Text.Encoding.UTF8.GetString(clientText)}»");
+
+                // Подмена одного байта — кадр обязан быть отвергнут.
+                var tampered = client.Seal("важное"u8.ToArray());
+                tampered[^1] ^= 0xFF;
+                Assert(!server.TryOpen(tampered, out _), "подменённый кадр принят");
+
+                fingerprints.Add(client.Fingerprint);
+            }
+
+            Assert(fingerprints[0] != fingerprints[1],
+                "две разные сессии получили одинаковый общий секрет");
+            Console.WriteLine($"          набор {Core.Security.SecureChannelSession.CipherSuite}, " +
+                              $"отпечаток сессии {fingerprints[0]}");
             return true;
         }
         finally
