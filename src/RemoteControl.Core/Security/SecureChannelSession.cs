@@ -58,6 +58,11 @@ public sealed class SecureChannelSession : IDisposable
     /// <summary>Сторона канала: сервер или клиент.</summary>
     public bool IsServer { get; }
 
+    /// <summary>
+    /// Канал привязан к общему секрету: стороны подтвердили знание пароля или файла-ключа.
+    /// </summary>
+    public bool IsAuthenticated { get; private set; }
+
     /// <summary>Отпечаток общего секрета — для журнала, чтобы сверять стороны глазами.</summary>
     public string Fingerprint { get; private init; } = string.Empty;
 
@@ -67,10 +72,17 @@ public sealed class SecureChannelSession : IDisposable
     /// <param name="stream">Уже установленное TCP-соединение (TLS поверх него не нужен).</param>
     /// <param name="isServer">Сторона канала.</param>
     /// <param name="cancellationToken">Отмена.</param>
+    /// <param name="preshared">
+    /// Общий секрет сторон — пароль сервера или содержимое файла-ключа. Участвует в выводе ключей,
+    /// поэтому посредник, не знающий секрета, получит другие ключи и не сможет подтвердить себя.
+    /// Пустой массив — канал без привязки (только шифрование, без удостоверения).
+    /// </param>
     public static async Task<SecureChannelSession> HandshakeAsync(Stream stream, bool isServer,
-        CancellationToken cancellationToken = default)
+        byte[]? preshared = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
+
+        var secret = preshared ?? [];
 
         using var own = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         var ownPublic = own.ExportSubjectPublicKeyInfo();
@@ -94,7 +106,7 @@ public sealed class SecureChannelSession : IDisposable
 
             // Соль — обе открытые части: ключ привязан к конкретной паре сессий, а не к «какому-то»
             // обмену, поэтому повторное использование чужого обмена ничего не даёт.
-            var salt = SHA256.HashData([.. clientPublic, .. serverPublic]);
+            var salt = SHA256.HashData([.. clientPublic, .. serverPublic, .. secret]);
             var material = HKDF.DeriveKey(HashAlgorithmName.SHA256, shared, KeySize * 2, salt,
                 "RemoteControl session keys v1"u8.ToArray());
 
@@ -107,11 +119,41 @@ public sealed class SecureChannelSession : IDisposable
 
             session.InitializeNonces(clientPublic, serverPublic);
             CryptographicOperations.ZeroMemory(shared);
+
+            // Подтверждение сторон: каждый доказывает, что знает общий секрет, иначе ключи не сошлись
+            // бы. Посредник без секрета не расшифрует подтверждение и получит разрыв на этом шаге.
+            await session.ConfirmAsync(stream, isServer, cancellationToken).ConfigureAwait(false);
+            session.IsAuthenticated = secret.Length > 0;
             return session;
         }
         finally
         {
             CryptographicOperations.ZeroMemory(shared);
+        }
+    }
+
+    /// <summary>
+    /// Обмен подтверждениями: каждая сторона шлёт запечатанную метку своей роли, а читает чужую.
+    /// </summary>
+    /// <remarks>
+    /// Без этого шага канал шифрует, но не удостоверяет: посредник сходится с каждой стороной на
+    /// своих ключах и спокойно читает трафик. С привязкой к секрету его ключи не совпадут, чужое
+    /// подтверждение не расшифруется, и рукопожатие рвётся до передачи данных.
+    /// </remarks>
+    private async Task ConfirmAsync(Stream stream, bool isServer, CancellationToken cancellationToken)
+    {
+        var ownMark = isServer ? "server"u8.ToArray() : "client"u8.ToArray();
+        var expected = isServer ? "client"u8.ToArray() : "server"u8.ToArray();
+
+        var frame = Seal(ownMark);
+        await SecureChannelFraming.WriteAsync(stream, frame, cancellationToken).ConfigureAwait(false);
+
+        var peerFrame = await SecureChannelFraming.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+        if (!TryOpen(peerFrame, out var peerMark) || !peerMark.AsSpan().SequenceEqual(expected))
+        {
+            throw new CryptographicException(
+                "Подтверждение стороны не принято: канал не привязан к общему секрету. " +
+                "Возможен посредник или неверный пароль (файл-ключ).");
         }
     }
 

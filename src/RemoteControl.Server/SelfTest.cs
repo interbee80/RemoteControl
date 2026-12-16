@@ -1040,14 +1040,17 @@ public static class SelfTest
                 await clientTcp.ConnectAsync(IPAddress.Loopback, port, cts.Token).ConfigureAwait(false);
                 using var serverTcp = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
 
+                var secret = "пароль-сервера"u8.ToArray();
                 var serverTask = Core.Security.SecureChannelSession.HandshakeAsync(
-                    serverTcp.GetStream(), isServer: true, cts.Token);
+                    serverTcp.GetStream(), isServer: true, secret, cts.Token);
                 var clientTask = Core.Security.SecureChannelSession.HandshakeAsync(
-                    clientTcp.GetStream(), isServer: false, cts.Token);
+                    clientTcp.GetStream(), isServer: false, secret, cts.Token);
                 await Task.WhenAll(serverTask, clientTask).ConfigureAwait(false);
 
                 using var server = await serverTask.ConfigureAwait(false);
                 using var client = await clientTask.ConfigureAwait(false);
+                Assert(server.IsAuthenticated && client.IsAuthenticated,
+                    "канал с общим секретом не подтвердил стороны");
 
                 // Клиент → сервер.
                 var fromClient = client.Seal("привет с клиента"u8.ToArray());
@@ -1071,6 +1074,31 @@ public static class SelfTest
 
             Assert(fingerprints[0] != fingerprints[1],
                 "две разные сессии получили одинаковый общий секрет");
+
+            // Посредник: у сторон разные секреты — подтверждение не сходится, рукопожатие рвётся.
+            using (var impostorClient = new TcpClient())
+            {
+                await impostorClient.ConnectAsync(IPAddress.Loopback, port, cts.Token).ConfigureAwait(false);
+                using var impostorServer = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
+
+                var serverSide = Core.Security.SecureChannelSession.HandshakeAsync(
+                    impostorServer.GetStream(), isServer: true, "пароль-сервера"u8.ToArray(), cts.Token);
+                var clientSide = Core.Security.SecureChannelSession.HandshakeAsync(
+                    impostorClient.GetStream(), isServer: false, "чужой-пароль"u8.ToArray(), cts.Token);
+
+                var rejected = false;
+                try
+                {
+                    await Task.WhenAll(serverSide, clientSide).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or IOException
+                    or System.Security.Authentication.AuthenticationException)
+                {
+                    rejected = true;
+                }
+
+                Assert(rejected, "канал с разными секретами не был отвергнут — это дыра в удостоверении");
+            }
             Console.WriteLine($"          набор {Core.Security.SecureChannelSession.CipherSuite}, " +
                               $"отпечаток сессии {fingerprints[0]}");
             return true;

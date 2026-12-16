@@ -14,7 +14,7 @@ namespace RemoteControl.Core.Security;
 internal static class SecureChannelFraming
 {
     /// <summary>Предел длины открытого ключа: с запасом больше ключа P-256.</summary>
-    private const int MaxKeyBytes = 512;
+    private const int MaxKeyBytes = 4096;
 
     public static async Task WriteAsync(Stream stream, byte[] payload, CancellationToken cancellationToken)
     {
