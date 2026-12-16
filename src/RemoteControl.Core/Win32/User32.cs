@@ -258,6 +258,14 @@ public static partial class User32
     [DllImport(Dll)]
     public static extern short GetKeyState(int virtualKey);
 
+    /// <summary>Сколько раскладок установлено у пользователя (или сколько поместилось в список).</summary>
+    [DllImport(Dll)]
+    public static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[]? layouts);
+
+    /// <summary>Делает раскладку активной для вызывающего потока.</summary>
+    [DllImport(Dll, SetLastError = true)]
+    public static extern IntPtr ActivateKeyboardLayout(IntPtr layout, uint flags);
+
     /// <summary>Загружает раскладку по идентификатору (например, «00000409» — английская США).</summary>
     [DllImport(Dll, CharSet = CharSet.Unicode)]
     public static extern IntPtr LoadKeyboardLayout(string layoutId, uint flags);

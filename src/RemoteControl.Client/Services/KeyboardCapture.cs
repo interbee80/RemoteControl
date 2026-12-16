@@ -53,6 +53,12 @@ public sealed class KeyboardCapture : IDisposable
     /// <summary>Запрошен выход из захвата (Ctrl+Alt+Shift+Q).</summary>
     public event Action? ExitRequested;
 
+    /// <summary>
+    /// Нажата комбинация смены языка. Перехват подавляет её локально, поэтому раскладку клиента
+    /// переключаем сами: иначе Alt+Shift не работает и символы считаются в прежней раскладке.
+    /// </summary>
+    public event Action? LayoutToggleRequested;
+
     /// <summary>Виртуальные коды: Ctrl, Alt, Shift, Q.</summary>
     private const int VirtualControl = 0x11;
     private const int VirtualMenu = 0x12;
@@ -173,6 +179,16 @@ public sealed class KeyboardCapture : IDisposable
         if (virtualKey == VirtualEnd && !down)
         {
             _secureAttentionSent = false;
+        }
+
+        // Смена языка: переключаем раскладку клиента и НЕ отправляем комбинацию на сервер —
+        // иначе переключились бы обе стороны и смысл потерялся.
+        if (down && Core.Win32.LayoutHotkey.IsToggle(virtualKey, _ctrl, _alt, _shift))
+        {
+            Log.Info($"Смена языка ({Core.Win32.LayoutHotkey.Describe(Core.Win32.LayoutHotkey.Mode)}) — " +
+                     "переключаю раскладку клиента", nameof(KeyboardCapture));
+            LayoutToggleRequested?.Invoke();
+            return;
         }
 
         if (IsExitCombination(virtualKey) && down)

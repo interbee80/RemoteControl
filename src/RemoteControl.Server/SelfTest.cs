@@ -55,6 +55,7 @@ public static class SelfTest
             ("Защищённый рабочий стол: имена столов, запрет захвата и состояние в кадре", TestSecureDesktopHandling),
             ("Ввод и захват: поток, привязанный к входному рабочему столу", TestDesktopAttachedWiring),
             ("Политика Ctrl+Alt+Del: значение SoftwareSASGeneration", TestSasPolicy),
+            ("Смена языка: комбинация из настроек системы распознаётся", TestLayoutHotkey),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -909,6 +910,35 @@ public static class SelfTest
         }
 
         Console.WriteLine($"          SoftwareSASGeneration = {value}: {explanation}");
+        return true;
+    }
+
+    /// <summary>
+    /// Переключение языка на клиенте: перехват клавиатуры подавляет комбинацию локально, поэтому
+    /// раскладку переключаем сами — по той комбинации, что настроена в системе.
+    /// </summary>
+    private static bool TestLayoutHotkey()
+    {
+        var mode = Core.Win32.LayoutHotkey.Mode;
+        Assert(mode is >= 1 and <= 4, $"непонятное значение комбинации смены языка: {mode}");
+        var description = Core.Win32.LayoutHotkey.Describe(mode);
+        Assert(description.Length > 0, "комбинация смены языка не объясняется словами");
+
+        // Alt+Shift: срабатывает на втором модификаторе в любом порядке.
+        Assert(Core.Win32.LayoutHotkey.IsToggle(0xA0, ctrl: false, alt: true, shift: true),
+            "Alt, затем Shift не распознаны как смена языка");
+        Assert(Core.Win32.LayoutHotkey.IsToggle(0xA1, ctrl: false, alt: true, shift: true),
+            "правый Shift в паре с Alt не распознан");
+        Assert(Core.Win32.LayoutHotkey.IsToggle(0xA4, ctrl: false, alt: true, shift: true),
+            "Shift, затем Alt не распознаны как смена языка");
+
+        // Обычная буква с Shift — не смена языка.
+        Assert(!Core.Win32.LayoutHotkey.IsToggle(0x41, ctrl: false, alt: false, shift: true),
+            "буква с Shift принята за смену языка");
+
+        var layout = Core.Win32.LayoutSwitcher.CurrentName();
+        Assert(layout.Length > 0, "текущая раскладка клиента не определена");
+        Console.WriteLine($"          смена языка: {description}, текущая раскладка «{layout}»");
         return true;
     }
 

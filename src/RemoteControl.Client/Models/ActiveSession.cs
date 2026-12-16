@@ -101,6 +101,13 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         };
         _keyboard.SecureAttentionRequested += SendSecureAttention;
 
+        // Смену языка обрабатываем у себя: перехват не даёт Windows переключить раскладку клиента.
+        _keyboard.LayoutToggleRequested += () =>
+        {
+            var layout = Core.Win32.LayoutSwitcher.SwitchToNext();
+            ShowStatus($"Раскладка клиента: {layout}", 3);
+        };
+
         // Кнопка в панели сеанса: то же действие, что и по Ctrl+Alt+Del в перехвате клавиатуры,
         // но доступное всегда — в том числе когда перехват выключен.
         SecureAttentionCommand = new RelayCommand(_ => SendSecureAttention(), _ => IsConnected);
