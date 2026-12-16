@@ -62,10 +62,16 @@ public static class WindowMessageInput
         }
 
         var keyboardWindow = FindFocusWindow(mouseWindow);
+
+        // Раскладка берётся у потока окна-получателя: у экрана входа и запроса UAC она своя,
+        // и символ для WM_CHAR должен совпасть именно с ней.
+        var keyboardThread = User32.GetWindowThreadProcessId(keyboardWindow, out _);
+        var layout = keyboardThread != 0 ? User32.GetKeyboardLayout(keyboardThread) : IntPtr.Zero;
+
         var sent = 0;
         foreach (var record in records)
         {
-            if (!TrySendOne(record, sourceRect, mouseWindow, keyboardWindow, modifiers))
+            if (!TrySendOne(record, sourceRect, mouseWindow, keyboardWindow, modifiers, layout))
             {
                 error = $"окно «{Describe(mouseWindow)}» не приняло запись {record.Kind}";
                 return false;
@@ -80,7 +86,7 @@ public static class WindowMessageInput
     }
 
     private static bool TrySendOne(InputRecord record, System.Drawing.Rectangle sourceRect,
-        IntPtr mouseWindow, IntPtr keyboardWindow, ModifierState modifiers)
+        IntPtr mouseWindow, IntPtr keyboardWindow, ModifierState modifiers, IntPtr layout)
     {
         switch (record.Kind)
         {
@@ -114,12 +120,16 @@ public static class WindowMessageInput
             case InputKind.KeyDown:
             {
                 var message = (record.Flags & InputFlags.SystemKey) != 0 ? WM_SYSKEYDOWN : WM_KEYDOWN;
-                var ok = User32.PostMessage(keyboardWindow, message, new IntPtr(record.ScanCode), MakeKeyLParam(record));
+
+                // wParam для WM_KEYDOWN — виртуальный код клавиши (не скан-код!): по нему окно
+                // узнаёт модификаторы, в том числе Shift, и ведёт своё состояние клавиатуры.
+                var keyParam = new IntPtr(record.Data1);
+                var ok = User32.PostMessage(keyboardWindow, message, keyParam, MakeKeyLParam(record));
 
                 // Текст отдельным сообщением: окно входа и запрос UAC ждут именно WM_CHAR.
                 // Символ считаем сами по состоянию Shift/Caps — сообщения состояние клавиатуры
                 // не меняют, и иначе заглавные и символы верхнего регистра не набираются.
-                var character = modifiers.ToChar((ushort)record.Data1, record.ScanCode);
+                var character = modifiers.ToChar((ushort)record.Data1, record.ScanCode, layout);
                 if (ok && character > 0)
                 {
                     User32.PostMessage(keyboardWindow, WM_CHAR, new IntPtr(character), MakeKeyLParam(record));
@@ -131,7 +141,7 @@ public static class WindowMessageInput
             case InputKind.KeyUp:
             {
                 var message = (record.Flags & InputFlags.SystemKey) != 0 ? WM_SYSKEYUP : WM_KEYUP;
-                return User32.PostMessage(keyboardWindow, message, new IntPtr(record.ScanCode), MakeKeyLParam(record));
+                return User32.PostMessage(keyboardWindow, message, new IntPtr(record.Data1), MakeKeyLParam(record));
             }
 
             default:

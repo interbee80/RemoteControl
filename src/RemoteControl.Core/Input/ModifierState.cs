@@ -72,7 +72,14 @@ public sealed class ModifierState
     /// Символ, который даст эта клавиша при текущем состоянии Shift/Caps в раскладке сервера.
     /// Возвращает 0, если клавиша символа не даёт (стрелки, F-клавиши, управляющие).
     /// </summary>
-    public ushort ToChar(ushort virtualKey, ushort scanCode)
+    public ushort ToChar(ushort virtualKey, ushort scanCode) => ToChar(virtualKey, scanCode, IntPtr.Zero);
+
+    /// <summary>
+    /// Символ для клавиши в раскладке <paramref name="layout"/>; ноль — раскладка потока.
+    /// Раскладку нужно брать у **окна-получателя**: у экрана входа и запроса UAC она своя, и
+    /// символ должен совпасть именно с ней, иначе вместо «a» уедет «ф».
+    /// </summary>
+    public ushort ToChar(ushort virtualKey, ushort scanCode, IntPtr layout)
     {
         if (virtualKey == 0)
         {
@@ -101,9 +108,9 @@ public sealed class ModifierState
             _keyboardState[VK_CAPITAL] = 0x01;
         }
 
-        var layout = User32.GetKeyboardLayout(0);
+        var targetLayout = layout != IntPtr.Zero ? layout : User32.GetKeyboardLayout(0);
         var buffer = new char[4];
-        var count = User32.ToUnicodeEx(virtualKey, scanCode, _keyboardState, buffer, buffer.Length, 0, layout);
+        var count = User32.ToUnicodeEx(virtualKey, scanCode, _keyboardState, buffer, buffer.Length, 0, targetLayout);
         return count == 1 && buffer[0] >= ' ' ? buffer[0] : (ushort)0;
     }
 

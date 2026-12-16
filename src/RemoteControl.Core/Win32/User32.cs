@@ -241,6 +241,10 @@ public static partial class User32
     public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder className, int maxCount);
 
 
+    /// <summary>Загружает раскладку по идентификатору (например, «00000409» — английская США).</summary>
+    [DllImport(Dll, CharSet = CharSet.Unicode)]
+    public static extern IntPtr LoadKeyboardLayout(string layoutId, uint flags);
+
     /// <summary>Клавиша и состояние Shift/Caps → символ в указанной раскладке.</summary>
     [DllImport(Dll, CharSet = CharSet.Unicode)]
     public static extern int ToUnicodeEx(uint virtualKey, uint scanCode, byte[] keyboardState,

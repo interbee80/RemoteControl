@@ -737,35 +737,48 @@ public static class SelfTest
         Assert(injector.EventsInjected > 0, "счётчик внедрённых событий не вырос");
 
         // Модификаторы для сообщений: Shift и Caps должны давать заглавные, иначе на экране
-        // входа и в UAC не набрать пароль с заглавными буквами. Проверяем без привязки к
-        // латинице: символ считается в раскладке сервера (на машине с русской раскладкой
-        // VK_A даёт «ф»), и важно, что Shift поднимает регистр именно этой буквы.
+        // входа и в UAC не набрать пароль с заглавными буквами. Раскладку задаём явно
+        // (английская США): результат не должен зависеть от раскладки машины.
+        var usLayout = Core.Win32.User32.LoadKeyboardLayout("00000409", 0);
+        Assert(usLayout != IntPtr.Zero, "не удалось загрузить английскую раскладку для проверки");
+
         var modifiers = new Core.Input.ModifierState();
-        var letterKey = (ushort)0x41;
+        var letterKey = (ushort)0x41; // VK_A
         var letterScan = (ushort)0x1E;
-        var plain = modifiers.ToChar(letterKey, letterScan);
-        Assert(plain > 0, "буква не дала символа без Shift");
-        Assert(plain == char.ToLowerInvariant((char)plain),
-            $"без Shift буква дала заглавную «{(char)plain}»");
+        var plain = modifiers.ToChar(letterKey, letterScan, usLayout);
+        Assert(plain == 'a', $"без Shift буква дала «{(char)plain}» вместо «a» в английской раскладке");
 
-        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyDown, 0x10, 0x2A, false, false,
+        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyDown, 0xA0, 0x2A, false, false,
             Environment.TickCount));
-        Assert(modifiers.Shift, "Shift не учтён в состоянии модификаторов");
-        var shifted = modifiers.ToChar(letterKey, letterScan);
-        Assert(shifted > 0, "буква не дала символа с Shift");
-        Assert(shifted != plain && char.ToUpperInvariant((char)shifted) == char.ToUpperInvariant((char)plain),
-            $"с Shift буква дала «{(char)shifted}» вместо заглавной «{char.ToUpperInvariant((char)plain)}»");
+        Assert(modifiers.Shift, "левый Shift (VK_LSHIFT) не учтён в состоянии модификаторов");
+        var shifted = modifiers.ToChar(letterKey, letterScan, usLayout);
+        Assert(shifted == 'A', $"с левым Shift буква дала «{(char)shifted}» вместо «A»");
 
-        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyUp, 0x10, 0x2A, false, false,
+        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyUp, 0xA0, 0x2A, false, false,
             Environment.TickCount));
-        Assert(!modifiers.Shift, "отпускание Shift не учтено");
-        Assert(modifiers.ToChar(letterKey, letterScan) == plain, "после отпускания Shift символ не вернулся");
+        Assert(!modifiers.Shift, "отпускание левого Shift не учтено");
+        Assert(modifiers.ToChar(letterKey, letterScan, usLayout) == 'a',
+            "после отпускания Shift символ не вернулся в нижний регистр");
 
+        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyDown, 0xA1, 0x36, false, false,
+            Environment.TickCount));
+        Assert(modifiers.ToChar(letterKey, letterScan, usLayout) == 'A',
+            "правый Shift (VK_RSHIFT) не дал заглавную");
+
+        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyUp, 0xA1, 0x36, false, false,
+            Environment.TickCount));
         modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyDown, 0x14, 0x3A, false, false,
             Environment.TickCount));
         Assert(modifiers.CapsLock, "Caps Lock не учтён");
-        Assert(modifiers.ToChar(letterKey, letterScan) == shifted,
+        Assert(modifiers.ToChar(letterKey, letterScan, usLayout) == 'A',
             "с Caps Lock буква не дала заглавную");
+
+        // Знаки верхнего регистра тоже должны получаться: «!» это Shift+1.
+        modifiers.Reset();
+        modifiers.Observe(Core.Input.InputRecord.Key(Core.Input.InputKind.KeyDown, 0xA0, 0x2A, false, false,
+            Environment.TickCount));
+        Assert(modifiers.ToChar(0x31, 0x02, usLayout) == '!',
+            "Shift+1 не дал «!» в английской раскладке");
         // Доставка сообщениями окну: на обычном рабочем столе тоже должна работать, иначе
         // запасной путь для защищённого стола нечем проверить.
         var byMessages = Core.Input.WindowMessageInput.TrySend(new List<Core.Input.InputRecord>
