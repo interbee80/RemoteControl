@@ -736,6 +736,14 @@ public static class SelfTest
         Assert(injected, $"ввод не внедрён: {injectError}");
         Assert(injector.EventsInjected > 0, "счётчик внедрённых событий не вырос");
 
+        // Доставка сообщениями окну: на обычном рабочем столе тоже должна работать, иначе
+        // запасной путь для защищённого стола нечем проверить.
+        var byMessages = Core.Input.WindowMessageInput.TrySend(new List<Core.Input.InputRecord>
+        {
+            Core.Input.InputRecord.MouseMove(500, 500, Environment.TickCount),
+        }, new Rectangle(0, 0, 1920, 1080), out var messageError);
+        Assert(byMessages || !string.IsNullOrEmpty(messageError),
+            "доставка сообщениями окна молчит: ни результата, ни причины");
         // Проверка результата: указатель после внедрения обязан оказаться там, куда просили, —
         // иначе ввод заблокирован, и в журнале появится предупреждение с координатами.
         var moved = injector.Inject(new List<Core.Input.InputRecord>

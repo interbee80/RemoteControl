@@ -27,6 +27,12 @@ public static class DesktopAccess
     }
 
     /// <summary>Права, с которыми открывается рабочий стол: чтение, запись, создание окон, переключение.</summary>
+    /// <summary>
+    /// «Все права, какие дадут»: для защищённого стола набор прав важен — с урезанным набором
+    /// SendInput на нём отвечает «отказано в доступе» (код 5).
+    /// </summary>
+    internal const uint MaximumAllowed = 0x02000000;
+
     internal const uint DesktopRights =
         Win32Types.DESKTOP_READOBJECTS | Win32Types.DESKTOP_WRITEOBJECTS |
         Win32Types.DESKTOP_CREATEWINDOW | Win32Types.DESKTOP_SWITCHDESKTOP;

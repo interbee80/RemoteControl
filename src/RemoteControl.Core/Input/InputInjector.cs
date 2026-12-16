@@ -84,8 +84,47 @@ public sealed class InputInjector
             if (sent == 0)
             {
                 var code = Marshal.GetLastWin32Error();
-                LastError = $"SendInput не отправил ни одного события (код {code}), рабочий стол " +
-                            $"«{_thread.DesktopName}».";
+
+                // Отказано в доступе: на защищённом столе урезанных прав мало — переоткрываем
+                // стол со всеми доступными и пробуем ещё раз.
+                if (code == 5)
+                {
+                    var attachError = string.Empty;
+                    var reattached = _thread.TryReattachWithFullAccess(out attachError);
+                    if (reattached)
+                    {
+                        sent = User32.SendInput((uint)_buffer.Count, _buffer.ToArray(), Marshal.SizeOf<INPUT>());
+                        if (sent > 0)
+                        {
+                            Log.Info("Ввод на защищённом столе пошёл после переоткрытия стола со всеми правами",
+                                nameof(InputInjector));
+                        }
+                    }
+                    else
+                    {
+                        Log.Debug($"Переоткрыть стол со всеми правами не удалось: {attachError}",
+                            nameof(InputInjector));
+                    }
+                }
+            }
+
+            if (sent == 0)
+            {
+                // SendInput на защищённом столе может быть запрещён полностью. Тогда доставляем
+                // ввод сообщениями окну, которое на этом столе принимает ввод (экран входа, UAC).
+                if (!string.Equals(_thread.DesktopName, DesktopAccess.DefaultDesktop, StringComparison.OrdinalIgnoreCase) &&
+                    WindowMessageInput.TrySend(records, sourceRect, out var windowError))
+                {
+                    EventsInjected += records.Count;
+                    LastError = null;
+                    Log.Info($"Ввод на защищённом столе доставлен сообщениями окна " +
+                             $"(рабочий стол «{_thread.DesktopName}»)", nameof(InputInjector));
+                    return true;
+                }
+
+                var code = Marshal.GetLastWin32Error();
+                LastError = $"Ввод не доставлен ни SendInput (код {code}), ни сообщениями окна " +
+                            $"(рабочий стол «{_thread.DesktopName}»)";
                 EventsFailed += records.Count;
                 error = LastError;
                 Log.Warn(LastError, nameof(InputInjector));

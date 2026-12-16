@@ -164,6 +164,53 @@ public sealed class DesktopAttachedThread : IDisposable
         }
     }
 
+    /// <summary>
+    /// Переоткрывает входной рабочий стол «со всеми правами, какие дадут» и привязывается заново.
+    /// Нужно, когда внедрение отказано по доступу: урезанный набор прав на защищённом столе
+    /// недостаточен, а <c>MAXIMUM_ALLOWED</c> отдаёт то, что система готова дать SYSTEM-процессу.
+    /// </summary>
+    public bool TryReattachWithFullAccess(out string error)
+    {
+        error = string.Empty;
+        var input = DesktopAccess.QueryInputDesktop();
+        if (!input.Opened)
+        {
+            error = "входной рабочий стол не открылся";
+            return false;
+        }
+
+        var opened = User32.OpenInputDesktop(0, false, DesktopAccess.MaximumAllowed);
+        if (opened == IntPtr.Zero)
+        {
+            error = $"OpenInputDesktop(MAXIMUM_ALLOWED) на «{input.Name}»: {Marshal.GetLastWin32Error()}";
+            return false;
+        }
+
+        lock (_attachGate)
+        {
+            if (!User32.SetThreadDesktop(opened))
+            {
+                error = $"SetThreadDesktop({input.Name}): {Marshal.GetLastWin32Error()}";
+                User32.CloseDesktop(opened);
+                return false;
+            }
+
+            if (_desktop != IntPtr.Zero)
+            {
+                User32.CloseDesktop(_desktop);
+            }
+
+            _desktop = opened;
+            _desktopName = input.Name;
+            LastAttachError = null;
+            Switches++;
+        }
+
+        Log.Info($"Рабочий стол «{input.Name}»: поток переоткрыт со всеми доступными правами",
+            nameof(DesktopAttachedThread));
+        return true;
+    }
+
     /// <summary>Привязывает поток к текущему входному рабочему столу, если он отличается.</summary>
     private void AttachToInputDesktop()
     {
