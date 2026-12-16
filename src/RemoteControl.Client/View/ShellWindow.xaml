@@ -93,6 +93,13 @@
                                     <TextBlock Text="{Binding JpegQuality}" Style="{StaticResource ChannelValue}"/>
 
                                     <TextBlock Text="{Binding ConfigStatus}" Style="{StaticResource ChannelStatus}"/>
+
+                                    <!-- Ctrl+Alt+Del на удалённой машине: экран блокировки,
+                                         диспетчер задач, вход. -->
+                                    <Button Content="Ctrl+Alt+Del"
+                                            Style="{StaticResource ToolButton}"
+                                            Command="{Binding SecureAttentionCommand}"
+                                            ToolTip="Нажать Ctrl+Alt+Del на удалённой машине"/>
                                 </StackPanel>
                             </Border>
 

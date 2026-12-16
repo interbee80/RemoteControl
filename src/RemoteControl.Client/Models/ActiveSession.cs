@@ -61,11 +61,11 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
             KeyboardCaptured = enabled;
             CaptureChanged?.Invoke(enabled);
         };
-        _keyboard.SecureAttentionRequested += () =>
-        {
-            Send(protocol => protocol.SendSecureAttentionAsync());
-            Status = "Отправлено защищённое внимание (Ctrl+Alt+Del на сервере).";
-        };
+        _keyboard.SecureAttentionRequested += SendSecureAttention;
+
+        // Кнопка в панели сеанса: то же действие, что и по Ctrl+Alt+Del в перехвате клавиатуры,
+        // но доступное всегда — в том числе когда перехват выключен.
+        SecureAttentionCommand = new RelayCommand(_ => SendSecureAttention(), _ => IsConnected);
         _keyboard.ExitRequested += () =>
         {
             ReleaseKeyboard();
@@ -107,6 +107,12 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
     /// <summary>Захват ввода включён или выключен — по нему окно запирает курсор.</summary>
     public event Action<bool>? CaptureChanged;
+
+    /// <summary>
+    /// Отправить Ctrl+Alt+Del на удалённую машину: экран блокировки, диспетчер задач, вход.
+    /// Доступна только при живом сеансе.
+    /// </summary>
+    public RelayCommand SecureAttentionCommand { get; }
 
     /// <summary>
     /// Частота кадров канала. Меняется на ходу: значение уходит на сервер, тот сразу
@@ -180,7 +186,26 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     public bool IsConnected
     {
         get => _isConnected;
-        private set => SetProperty(ref _isConnected, value);
+        private set
+        {
+            if (SetProperty(ref _isConnected, value))
+            {
+                SecureAttentionCommand.Refresh();
+            }
+        }
+    }
+
+    /// <summary>Отправляет Ctrl+Alt+Del на сервер и говорит об этом в строке состояния.</summary>
+    public void SendSecureAttention()
+    {
+        if (_session is null)
+        {
+            Status = "Сеанс не подключён: Ctrl+Alt+Del отправить некуда.";
+            return;
+        }
+
+        Send(protocol => protocol.SendSecureAttentionAsync());
+        Status = "Отправлено защищённое внимание (Ctrl+Alt+Del на сервере).";
     }
 
     /// <summary>Подключается и начинает показ экрана.</summary>
