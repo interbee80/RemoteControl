@@ -93,6 +93,21 @@ public static class V2SessionHost
             WatchParent(parentProcessId, cts);
         }
 
+        // Кто мы и на каком столе работаем: без этого по журналу не понять, почему виден экран
+        // UAC, а ввод в него не доходит (не SYSTEM, чужой рабочий стол, нет прав на переключение).
+        var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var desktop = Core.Win32.DesktopAccess.QueryInputDesktop();
+        var threadDesktop = Core.Win32.DesktopAccess.GetThreadDesktopName();
+        Log.Info($"Сервер экрана работает как «{identity.Name}», входной рабочий стол «{desktop.Name}»" +
+                 $"{(desktop.IsSecure ? " (защищённый)" : string.Empty)}, поток на «{threadDesktop}»",
+            category: "HOST");
+        if (!desktop.Opened)
+        {
+            Log.Warn("Входной рабочий стол не открылся: скорее всего, процесс не в интерактивном сеансе " +
+                     "или запущен не от SYSTEM — тогда ввод на UAC и экран входа работать не будет.",
+                category: "HOST");
+        }
+
         Log.Info($"Защищённый рабочий стол (UAC, экран входа): " +
                  $"{(config.SecureDesktop ? "показывается" : "выключен настройкой secureDesktop")}",
             category: "HOST");

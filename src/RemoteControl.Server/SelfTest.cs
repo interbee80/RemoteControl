@@ -736,6 +736,15 @@ public static class SelfTest
         Assert(injected, $"ввод не внедрён: {injectError}");
         Assert(injector.EventsInjected > 0, "счётчик внедрённых событий не вырос");
 
+        // Проверка результата: указатель после внедрения обязан оказаться там, куда просили, —
+        // иначе ввод заблокирован, и в журнале появится предупреждение с координатами.
+        var moved = injector.Inject(new List<Core.Input.InputRecord>
+        {
+            Core.Input.InputRecord.MouseMove((ushort)(point.X + 1), (ushort)(point.Y + 1), Environment.TickCount),
+        }, new Rectangle(0, 0, 1920, 1080), out var movedError);
+        Assert(moved, $"второе внедрение не прошло: {movedError}");
+        Assert(injector.LastError is null,
+            $"указатель не сдвинулся или ввод заблокирован: {injector.LastError}");
         // Захват на привязанном потоке: кадр снимается и знает свой рабочий стол.
         using var source = new V2.ScreenVideoSource(allowSecureDesktop: true);
         var captured = source.TryCapture(out var frame, out var captureError);

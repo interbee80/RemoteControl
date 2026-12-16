@@ -23,6 +23,9 @@ public sealed class InputInjector
     /// </summary>
     private readonly DesktopAttachedThread _thread = new("input-injection");
 
+    /// <summary>О блокировке ввода уже сказали — не повторяем на каждое движение.</summary>
+    private bool _blockedReported;
+
     public long EventsInjected { get; private set; }
     public long EventsFailed { get; private set; }
     public string? LastError { get; private set; }
@@ -90,6 +93,11 @@ public sealed class InputInjector
             }
 
             EventsInjected += sent;
+
+            // Проверка результата: SendInput может вернуть успех, а указатель при этом не
+            // сдвинется — так ведёт себя заблокированное внедрение (чужой рабочий стол, UIPI).
+            // Без этой проверки в журнале было бы «отправлено», хотя на экране ничего не менялось.
+            VerifyPointer(records, sourceRect);
             if (sent < _buffer.Count)
             {
                 LastError = $"SendInput отправил {sent} из {_buffer.Count} событий.";
@@ -110,6 +118,47 @@ public sealed class InputInjector
 
     /// <summary>Отправка Ctrl+Alt+Del и других SAS.</summary>
     public bool SendSecureAttention(out string error) => DesktopAccess.TrySendSecureAttention(out error);
+
+    /// <summary>
+    /// Сверяет положение указателя с тем, что просили: если SendInput «принял» перемещение, а
+    /// указатель остался на месте, значит ввод заблокирован — и об этом надо сказать вслух.
+    /// </summary>
+    private void VerifyPointer(List<InputRecord> records, System.Drawing.Rectangle sourceRect)
+    {
+        var move = records.LastOrDefault(record => record.Kind == InputKind.MouseMove);
+        if (move.Kind != InputKind.MouseMove || sourceRect.Width <= 0 || sourceRect.Height <= 0)
+        {
+            return;
+        }
+
+        var expectedX = sourceRect.X + (int)Math.Round(move.X / 65535.0 * sourceRect.Width);
+        var expectedY = sourceRect.Y + (int)Math.Round(move.Y / 65535.0 * sourceRect.Height);
+        if (!User32.GetCursorPos(out var actual))
+        {
+            return;
+        }
+
+        var dx = Math.Abs(actual.X - expectedX);
+        var dy = Math.Abs(actual.Y - expectedY);
+
+        // Допуск в несколько точек: округление нормализованных координат и масштаб экрана.
+        if (dx <= 4 && dy <= 4)
+        {
+            _blockedReported = false;
+            return;
+        }
+
+        if (_blockedReported)
+        {
+            return;
+        }
+
+        _blockedReported = true;
+        LastError = $"SendInput принял перемещение, но указатель не сдвинулся: просили " +
+                    $"{expectedX},{expectedY}, он на {actual.X},{actual.Y}; рабочий стол " +
+                    $"«{_thread.DesktopName}».";
+        Log.Warn(LastError, nameof(InputInjector));
+    }
 
     /// <summary>Краткая сводка записей пакета — для журнала диагностики ввода.</summary>
     private static string DescribeRecords(List<InputRecord> records)
