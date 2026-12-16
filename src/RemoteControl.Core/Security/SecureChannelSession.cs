@@ -73,16 +73,19 @@ public sealed class SecureChannelSession : IDisposable
     /// <param name="isServer">Сторона канала.</param>
     /// <param name="cancellationToken">Отмена.</param>
     /// <param name="preshared">
-    /// Общий секрет сторон — пароль сервера или содержимое файла-ключа. Участвует в выводе ключей,
-    /// поэтому посредник, не знающий секрета, получит другие ключи и не сможет подтвердить себя.
-    /// Пустой массив — канал без привязки (только шифрование, без удостоверения).
+    /// Общий секрет сторон. По умолчанию — зашитый в сборку <see cref="ChannelPresharedKey"/>:
+    /// посредник, у которого нет нашей сборки, получит другие ключи и не подтвердит себя.
+    /// Явный секрет (пароль, файл-ключ) усиливает привязку; пустой массив — канал без привязки.
     /// </param>
     public static async Task<SecureChannelSession> HandshakeAsync(Stream stream, bool isServer,
         byte[]? preshared = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
 
-        var secret = preshared ?? [];
+        // Без явного секрета берём зашитый в сборку: канал обязан быть привязан к приложению, а не
+        // подниматься «просто так». Пустой массив можно передать намеренно, но это уже осознанный
+        // выбор вызывающего кода (и он виден по IsAuthenticated).
+        var secret = preshared ?? ChannelPresharedKey.Value;
 
         using var own = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         var ownPublic = own.ExportSubjectPublicKeyInfo();

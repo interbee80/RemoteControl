@@ -1075,6 +1075,26 @@ public static class SelfTest
             Assert(fingerprints[0] != fingerprints[1],
                 "две разные сессии получили одинаковый общий секрет");
 
+            // Без явного секрета канал обязан привязаться к зашитому ключу сборки.
+            using (var defaultClient = new TcpClient())
+            {
+                await defaultClient.ConnectAsync(IPAddress.Loopback, port, cts.Token).ConfigureAwait(false);
+                using var defaultServer = await listener.AcceptTcpClientAsync(cts.Token).ConfigureAwait(false);
+
+                var serverSide = Core.Security.SecureChannelSession.HandshakeAsync(
+                    defaultServer.GetStream(), isServer: true, cancellationToken: cts.Token);
+                var clientSide = Core.Security.SecureChannelSession.HandshakeAsync(
+                    defaultClient.GetStream(), isServer: false, cancellationToken: cts.Token);
+                await Task.WhenAll(serverSide, clientSide).ConfigureAwait(false);
+
+                using var serverChannel = await serverSide.ConfigureAwait(false);
+                using var clientChannel = await clientSide.ConfigureAwait(false);
+                Assert(serverChannel.IsAuthenticated && clientChannel.IsAuthenticated,
+                    "канал без явного секрета не привязался к зашитому ключу");
+                Assert(Core.Security.ChannelPresharedKey.Value.Length == 32,
+                    "зашитый секрет канала не 32 байта");
+            }
+
             // Посредник: у сторон разные секреты — подтверждение не сходится, рукопожатие рвётся.
             using (var impostorClient = new TcpClient())
             {
