@@ -94,6 +94,13 @@
 
                                     <TextBlock Text="{Binding ConfigStatus}" Style="{StaticResource ChannelStatus}"/>
 
+                                    <!-- Передавать ли управляющие действия на сервер: выключено —
+                                         сеанс только для просмотра, мышь и клавиатура не уходят. -->
+                                    <ToggleButton Content="Передавать управление"
+                                                  Style="{StaticResource ToolToggle}"
+                                                  IsChecked="{Binding ControlEnabled, Mode=TwoWay}"
+                                                  ToolTip="Передавать управляющие действия на сервер: мышь и клавиатура"/>
+
                                     <!-- Ctrl+Alt+Del на удалённой машине: экран блокировки,
                                          диспетчер задач, вход. -->
                                     <Button Content="Ctrl+Alt+Del"

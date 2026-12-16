@@ -30,6 +30,13 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
     private int _frameRate = 20;
     private int _jpegQuality = 70;
+    private bool _controlEnabled = true;
+
+    /// <summary>
+    /// До какого времени строку состояния не трогают служебные сообщения (счётчик кадров).
+    /// Иначе ответ на нажатие кнопки живёт доли секунды и его никто не успевает прочитать.
+    /// </summary>
+    private DateTime _statusHoldUntilUtc;
     private bool _applyingConfig;
     private string _configStatus = "Канал: неизвестно";
     private System.Windows.Input.Cursor? _remoteCursor;
@@ -167,10 +174,43 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         private set => SetProperty(ref _keyboardCaptured, value);
     }
 
+    /// <summary>
+    /// Передавать ли управляющие действия на сервер. Выключено — сеанс только для просмотра:
+    /// мышь и клавиатура не уходят, перехват клавиатуры снимается. Ctrl+Alt+Del остаётся
+    /// доступен: это отдельное явное действие, а не «движение мышью».
+    /// </summary>
+    public bool ControlEnabled
+    {
+        get => _controlEnabled;
+        set
+        {
+            if (!SetProperty(ref _controlEnabled, value))
+            {
+                return;
+            }
+
+            if (!value)
+            {
+                ReleaseKeyboard();
+            }
+
+            ShowStatus(value
+                ? "Управление включено: мышь и клавиатура уходят на сервер."
+                : "Управление выключено: сеанс только для просмотра, ввод не передаётся.");
+        }
+    }
+
+    /// <summary>Показывает сообщение пользователю и придерживает его от служебных обновлений.</summary>
+    private void ShowStatus(string message, int holdSeconds = 4)
+    {
+        Status = message;
+        _statusHoldUntilUtc = DateTime.UtcNow.AddSeconds(holdSeconds);
+    }
+
     /// <summary>Включает перехват клавиатуры (фокус на области экрана).</summary>
     public void CaptureKeyboard()
     {
-        if (_session is not null)
+        if (_session is not null && ControlEnabled)
         {
             _keyboard.Enable();
         }
@@ -200,12 +240,12 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     {
         if (_session is null)
         {
-            Status = "Сеанс не подключён: Ctrl+Alt+Del отправить некуда.";
+            ShowStatus("Сеанс не подключён: Ctrl+Alt+Del отправить некуда.");
             return;
         }
 
         Send(protocol => protocol.SendSecureAttentionAsync());
-        Status = "Отправлено защищённое внимание (Ctrl+Alt+Del на сервере).";
+        ShowStatus("Отправлено защищённое внимание (Ctrl+Alt+Del на сервере).");
     }
 
     /// <summary>Подключается и начинает показ экрана.</summary>
@@ -394,7 +434,14 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
 
     /// <summary>Отправляет нажатие или отпускание кнопки мыши по долям 0..65535.</summary>
     public void SendMouseButton(ushort x, ushort y, MouseButtonKind button, MouseButtonAction state)
-        => Send(protocol => protocol.SendMouseButtonAsync(x, y, button, state));
+    {
+        if (!ControlEnabled)
+        {
+            return;
+        }
+
+        Send(protocol => protocol.SendMouseButtonAsync(x, y, button, state));
+    }
 
     /// <summary>
     /// Отправляет перемещение указателя. Перемещений в разы больше, чем кликов, поэтому частота
@@ -403,6 +450,11 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     /// </summary>
     public void SendMouseMove(ushort x, ushort y)
     {
+        if (!ControlEnabled)
+        {
+            return;
+        }
+
         var now = Environment.TickCount64;
         if (now - _lastMoveSentMs < MoveIntervalMs)
         {
@@ -414,7 +466,14 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     }
     /// <summary>Отправляет прокрутку колеса в точке по долям 0..65535.</summary>
     public void SendMouseWheel(ushort x, ushort y, int delta)
-        => Send(protocol => protocol.SendMouseWheelAsync(x, y, delta));
+    {
+        if (!ControlEnabled)
+        {
+            return;
+        }
+
+        Send(protocol => protocol.SendMouseWheelAsync(x, y, delta));
+    }
 
     private void Send(Func<V2ViewSession, Task> action)
     {
@@ -525,7 +584,7 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
         _shownVersion = receiver.Version;
         _framesShown++;
 
-        if (_framesShown % 30 == 0)
+        if (_framesShown % 30 == 0 && DateTime.UtcNow >= _statusHoldUntilUtc)
         {
             Status = $"Кадров {_framesShown}, тайлов применено {receiver.TilesApplied}, " +
                      $"отброшено {receiver.TilesDropped}";
