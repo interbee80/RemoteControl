@@ -80,6 +80,12 @@ public sealed class V2ScreenServer
     public bool AllowSecureDesktop { get; init; } = true;
 
     /// <summary>
+    /// Канал к серверу экрана в сеансе. Задан — служба держит протокол и пересылает команды,
+    /// захват и ввод выполняет сеанс; не задан — всё работает в этом процессе (режим --screen).
+    /// </summary>
+    public WorkerLinkHub? WorkerHub { get; init; }
+
+    /// <summary>
     /// Останавливает приём подключений. Нужен после установки обновления: применяющий процесс
     /// ждёт завершения этого процесса и только потом заменяет файлы программы.
     /// </summary>
@@ -282,7 +288,7 @@ public sealed class V2ScreenServer
             }
 
             var session = new V2ScreenSession(stream, _tokens, _passwordHash, address, _settings, _frameRate, _updates,
-                _installer, Stop, _loginThrottle, cancellationToken, AllowSecureDesktop);
+                _installer, Stop, _loginThrottle, cancellationToken, AllowSecureDesktop, WorkerHub);
             Log.Info($"[{address}] подключение принято " +
                      (_certificate is null ? "(без шифрования)" : $"({ssl!.SslProtocol})"),
                 nameof(V2ScreenServer));

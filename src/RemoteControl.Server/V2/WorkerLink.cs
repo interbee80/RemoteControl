@@ -26,6 +26,9 @@ public sealed class WorkerLink : IAsyncDisposable
     /// <summary>Рабочий стол, с которого идёт картинка (для строки состояния и журнала).</summary>
     public string DesktopName { get; private set; } = "нет";
 
+    /// <summary>Протокол канала: работник пишет в него кадры так же, как писал бы клиенту.</summary>
+    public Core.Protocol.V2.Interfaces.IProtocol Protocol => _protocol;
+
     /// <summary>Канал закрылся: процесс сеанса завершился.</summary>
     public bool IsClosed => !_protocol.IsConnected;
 

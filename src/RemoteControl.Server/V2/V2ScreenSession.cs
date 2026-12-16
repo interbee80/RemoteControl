@@ -61,6 +61,12 @@ public sealed class V2ScreenSession : IAsyncDisposable
     /// <summary>Разрешено ли показывать защищённый рабочий стол (UAC, экран входа).</summary>
     private readonly bool _allowSecureDesktop;
 
+    /// <summary>
+    /// Канал к серверу экрана в сеансе. Если он есть, служба держит протокол и пересылает команды,
+    /// а захват и ввод выполняет сеанс; если нет — работает по-старому, в одном процессе.
+    /// </summary>
+    private readonly WorkerLinkHub? _worker;
+
     /// <summary>Как сеанс называется в координаторе обновления.</summary>
     private readonly string _ownerId;
 
@@ -74,7 +80,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         VideoEncoderSettings? settings = null, int frameRate = 15, UpdateCoordinator? updates = null,
         IServerUpdateInstaller? installer = null, Action? stopAfterUpdate = null,
         Core.Security.LoginThrottle? throttle = null, CancellationToken serverToken = default,
-        bool allowSecureDesktop = true)
+        bool allowSecureDesktop = true, WorkerLinkHub? worker = null)
     {
         _protocol = new ServerCommandProtocol();
         _tokens = tokens;
@@ -103,6 +109,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _stopAfterUpdate = stopAfterUpdate;
         _throttle = throttle;
         _allowSecureDesktop = allowSecureDesktop;
+        _worker = worker;
         _ownerId = address;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
 
@@ -148,6 +155,7 @@ public sealed class V2ScreenSession : IAsyncDisposable
 
                 case CommandType.ConfigSet:
                     await HandleConfigAsync(data).ConfigureAwait(false);
+                    await ForwardToWorkerAsync(type, data).ConfigureAwait(false);
                     break;
 
                 case CommandType.VideoKeyframeRequest:
@@ -157,23 +165,36 @@ public sealed class V2ScreenSession : IAsyncDisposable
                     break;
 
                 case CommandType.MouseMove:
-                    HandleMouseMove(data);
-                    break;
-
                 case CommandType.Key:
-                    HandleKey(data);
-                    break;
-
                 case CommandType.SecureAttention:
-                    HandleSecureAttention();
-                    break;
-
                 case CommandType.MouseButton:
-                    HandleMouseButton(data);
-                    break;
-
                 case CommandType.MouseWheel:
-                    HandleMouseWheel(data);
+                    // Ввод внедряет только сеанс: у службы нет рабочего стола. Команда уходит
+                    // по каналу как есть — тем же типом и теми же байтами, что прислал клиент.
+                    if (await ForwardToWorkerAsync(type, data).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    switch (type)
+                    {
+                        case CommandType.MouseMove:
+                            HandleMouseMove(data);
+                            break;
+                        case CommandType.Key:
+                            HandleKey(data);
+                            break;
+                        case CommandType.SecureAttention:
+                            HandleSecureAttention();
+                            break;
+                        case CommandType.MouseButton:
+                            HandleMouseButton(data);
+                            break;
+                        case CommandType.MouseWheel:
+                            HandleMouseWheel(data);
+                            break;
+                    }
+
                     break;
 
                 case CommandType.UpdateOffer:
@@ -700,6 +721,20 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _protocol.AuthorizeData(DataStreamKind.Video);
         Log.Info($"[{_address}] видео привязано, начинаю передачу экрана", nameof(V2ScreenSession));
 
+        if (_worker is not null)
+        {
+            // Кадры приходят из сеанса по каналу. Подписка после BindOk: до привязки видео
+            // отправлять некуда, а команда, пришедшая раньше, просто останется в канале.
+            _worker.Received += ForwardFromWorker;
+            if (!_worker.IsConnected)
+            {
+                Log.Warn($"[{_address}] сеанс ещё не подключён — кадры начнутся после подключения",
+                    nameof(V2ScreenSession));
+            }
+
+            return;
+        }
+
         _source = new ScreenVideoSource(allowSecureDesktop: _allowSecureDesktop);
         _pump = new ScreenStreamPump(_protocol, _source, _defaultSettings, _defaultFrameRate);
 
@@ -708,6 +743,54 @@ public sealed class V2ScreenSession : IAsyncDisposable
         _pump.ApplyCursorSettings(_config.CursorEnabled ?? true, _config.CursorRate ?? 10);
 
         _pumpTask = Task.Run(() => _pump.RunAsync(_cts.Token), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Пересылает команду в сеанс. Возвращает <c>true</c>, если канал есть и отправка удалась —
+    /// тогда служба сама команду не обрабатывает.
+    /// </summary>
+    private async Task<bool> ForwardToWorkerAsync(CommandType type, byte[] data)
+    {
+        if (_worker is null)
+        {
+            return false;
+        }
+
+        var sent = await _worker.SendAsync(type, data, _cts.Token).ConfigureAwait(false);
+        if (sent)
+        {
+            Log.Info($"[{_address}] ПЕРЕСЫЛКА в сеанс: {type} ({data.Length} байт)", nameof(V2ScreenSession));
+        }
+        else
+        {
+            Log.Warn($"[{_address}] сеанс не подключён — {type} потеряна", nameof(V2ScreenSession));
+        }
+
+        return sent;
+    }
+
+    /// <summary>Кадры, курсор и состояние канала от сеанса — клиенту, как есть.</summary>
+    private void ForwardFromWorker(CommandType type, byte[] data)
+    {
+        if (_cts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _ = SendToClientAsync(type, data);
+    }
+
+    private async Task SendToClientAsync(CommandType type, byte[] data)
+    {
+        try
+        {
+            await _protocol.Send(type, data, _cts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"[{_address}] пересылка {type} клиенту не удалась: {ex.Message}",
+                nameof(V2ScreenSession));
+        }
     }
 
     private async Task HandleConfigAsync(byte[] data)

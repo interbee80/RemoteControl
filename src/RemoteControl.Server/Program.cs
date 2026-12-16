@@ -60,6 +60,15 @@ internal static class Program
                 return V2.V2SessionHost.Run(hostOptions.ParentProcessId, hostOptions.SessionId);
             }
 
+            // Работник сеанса: служба держит протокол с клиентом, а этот процесс снимает экран и
+            // внедряет ввод, общаясь со службой по именованному каналу.
+            if (V2.V2WorkerMode.IsRequested(args))
+            {
+                var workerOptions = CommandLine.Parse(args);
+                return V2.V2WorkerMode.Run(workerOptions.WorkerPipeName ?? string.Empty,
+                    workerOptions.DataDirectory);
+            }
+
             // Пакет обновления собирается тем же кодом, что применяет его на сервере:
             // так формат не разъедется между сборкой и установкой.
             if (args.Any(argument =>
@@ -772,6 +781,9 @@ internal sealed class CommandLine
 
     public string? Output { get; private set; }
     public string? DataDirectory { get; private set; }
+
+    /// <summary>Имя канала к службе — для режима работника сеанса.</summary>
+    public string? WorkerPipeName { get; private set; }
     public int DiscoveryPort { get; private set; }
     public bool DisableDiscovery { get; private set; }
     public bool AddExclusions { get; private set; }
