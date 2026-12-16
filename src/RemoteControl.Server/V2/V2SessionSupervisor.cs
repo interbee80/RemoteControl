@@ -237,15 +237,22 @@ public sealed class V2SessionSupervisor : IAsyncDisposable
     /// <summary>Слушает ли кто-нибудь порт сервера (проверка подключением, а не процессом).</summary>
     private bool IsPortListening()
     {
+        // Проверяем занятость порта попыткой привязаться, а НЕ подключением: подключение
+        // открывало TCP-сессию к нашему же TLS-серверу и обрывало её на рукопожатии — сервер
+        // писал «Received an unexpected EOF» каждые две секунды, а журнал забивался мусором.
         try
         {
-            using var client = new System.Net.Sockets.TcpClient();
-            var connecting = client.ConnectAsync(System.Net.IPAddress.Loopback, _port);
-            return connecting.Wait(TimeSpan.FromMilliseconds(500)) && client.Connected;
-        }
-        catch
-        {
+            var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, _port);
+            probe.Start();
+            probe.Stop();
+
+            // Привязались — значит порт свободен, никто не слушает.
             return false;
+        }
+        catch (System.Net.Sockets.SocketException)
+        {
+            // Занят — сервер слушает (наш или чужой, но порт в работе).
+            return true;
         }
     }
 
