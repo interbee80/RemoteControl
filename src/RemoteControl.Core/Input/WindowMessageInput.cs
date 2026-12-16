@@ -119,6 +119,14 @@ public static class WindowMessageInput
 
             case InputKind.KeyDown:
             {
+                // Модификаторы окну не нужны: символ приходит готовым в WM_CHAR. Если ещё и
+                // сообщить «Shift нажат», поле применит сдвиг повторно — заглавная превратится
+                // в строчную. Отсюда и было «правый Shift работает непредсказуемо».
+                if (IsModifier(record))
+                {
+                    return true;
+                }
+
                 // Один источник символа на одну клавишу. Если клавиша даёт символ, отправляем
                 // ТОЛЬКО WM_CHAR с нашим символом: окно, получив ещё и WM_KEYDOWN, переводит
                 // его в символ по своему состоянию клавиатуры, и текст задваивается (или
@@ -151,6 +159,11 @@ public static class WindowMessageInput
 
             case InputKind.KeyUp:
             {
+                if (IsModifier(record))
+                {
+                    return true;
+                }
+
                 // Отпускание символьной клавиши окну не нужно: символ уже доставлен WM_CHAR,
                 // а «нажатое состояние» окно берёт из своего учёта, а не из сообщений.
                 if (record.TextChar > 0 ||
@@ -166,6 +179,13 @@ public static class WindowMessageInput
             default:
                 return false;
         }
+    }
+
+    /// <summary>Клавиша-модификатор (Shift, Ctrl, Alt, Win, Caps Lock): в окно её не отправляем.</summary>
+    private static bool IsModifier(in InputRecord record)
+    {
+        var virtualKey = (int)record.Data1;
+        return virtualKey is 0x10 or 0x11 or 0x12 or 0x14 or 0x5B or 0x5C;
     }
 
     /// <summary>Окно, которое на этом рабочем столе держит фокус ввода; иначе — активное окно.</summary>
