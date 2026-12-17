@@ -3762,6 +3762,23 @@ public static class SelfTest
         {
             var secure = new TcpClient { NoDelay = true };
             await secure.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
+
+            // Тот же порядок, что у настоящего клиента: ярлык версий, затем решение о канале.
+            var serverVersion = await Core.Security.ChannelNegotiation
+                .ReadHelloAsync(secure.GetStream(), cancellationToken);
+            await Core.Security.ChannelNegotiation.WriteHelloAsync(secure.GetStream(),
+                Core.Util.BuildVersion.Current, cancellationToken);
+
+            if (Core.Security.ChannelNegotiation.RequiresSecureChannel(serverVersion))
+            {
+                var channel = await Core.Security.SecureChannelSession.HandshakeAsync(
+                    secure.GetStream(), isServer: false, cancellationToken: cancellationToken);
+                var channelStream = new Core.Security.SecureChannelStream(secure.GetStream(), channel);
+                var channelProtocol = new ClientCommandProtocol();
+                await channelProtocol.Init(channelStream, cancellationToken);
+                return channelProtocol;
+            }
+
             var ssl = new System.Net.Security.SslStream(secure.GetStream(), leaveInnerStreamOpen: false,
                 (_, _, _, _) => true);
             await ssl.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions
@@ -3778,6 +3795,9 @@ public static class SelfTest
         {
             var plain = new TcpClient { NoDelay = true };
             await plain.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
+            await Core.Security.ChannelNegotiation.ReadHelloAsync(plain.GetStream(), cancellationToken);
+            await Core.Security.ChannelNegotiation.WriteHelloAsync(plain.GetStream(),
+                Core.Util.BuildVersion.Current, cancellationToken);
             var protocol = new ClientCommandProtocol();
             await protocol.Init(plain.GetStream(), cancellationToken);
             return protocol;

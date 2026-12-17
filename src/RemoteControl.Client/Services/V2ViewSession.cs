@@ -406,6 +406,26 @@ public sealed class V2ViewSession : IAsyncDisposable
             secure.ReceiveBufferSize = 512 * 1024;
             secure.SendBufferSize = 512 * 1024;
 
+            // Сначала ярлык версий: сервер присылает свой первым, клиент отвечает своим. По версии
+            // сервера решается, будет ли канал шифроваться.
+            var serverVersion = await Core.Security.ChannelNegotiation
+                .ReadHelloAsync(secure.GetStream(), cancellationToken).ConfigureAwait(false);
+            await Core.Security.ChannelNegotiation.WriteHelloAsync(secure.GetStream(),
+                Core.Util.BuildVersion.Current, cancellationToken).ConfigureAwait(false);
+
+            if (Core.Security.ChannelNegotiation.RequiresSecureChannel(serverVersion))
+            {
+                var channel = await Core.Security.SecureChannelSession.HandshakeAsync(
+                    secure.GetStream(), isServer: false, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+                var channelStream = new Core.Security.SecureChannelStream(secure.GetStream(), channel);
+                var channelProtocol = new ClientCommandProtocol();
+                await channelProtocol.Init(channelStream, cancellationToken).ConfigureAwait(false);
+                Log.Info($"Режим просмотра: канал {Core.Security.SecureChannelSession.CipherSuite} " +
+                         $"(сервер {serverVersion}, отпечаток {channel.Fingerprint})", nameof(V2ViewSession));
+                return channelProtocol;
+            }
+
             var ssl = new SslStream(secure.GetStream(), leaveInnerStreamOpen: false,
                 (_, _, _, _) => true); // сертификат не проверяем: вход проверяется паролем сервера
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
@@ -432,6 +452,11 @@ public sealed class V2ViewSession : IAsyncDisposable
             await plain.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
             plain.ReceiveBufferSize = 512 * 1024;
             plain.SendBufferSize = 512 * 1024;
+
+            var plainVersion = await Core.Security.ChannelNegotiation
+                .ReadHelloAsync(plain.GetStream(), cancellationToken).ConfigureAwait(false);
+            await Core.Security.ChannelNegotiation.WriteHelloAsync(plain.GetStream(),
+                Core.Util.BuildVersion.Current, cancellationToken).ConfigureAwait(false);
 
             var protocol = new ClientCommandProtocol();
             await protocol.Init(plain.GetStream(), cancellationToken).ConfigureAwait(false);

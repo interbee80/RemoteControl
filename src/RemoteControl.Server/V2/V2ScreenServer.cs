@@ -279,6 +279,8 @@ public sealed class V2ScreenServer
         var address = endpoint?.ToString() ?? "?";
 
         SslStream? ssl = null;
+        Core.Security.SecureChannelStream? channelStream = null;
+        var secure = false;
         try
         {
             client.NoDelay = true;
@@ -286,9 +288,27 @@ public sealed class V2ScreenServer
             client.SendBufferSize = 512 * 1024;
 
             Stream stream = client.GetStream();
-            if (_certificate is not null)
+
+            // Первым делом — ярлык версий. По нему обе стороны одинаково решают, шифровать канал или
+            // нет: старые клиенты нового рукопожатия не знают, и слать им его байты нельзя.
+            await Core.Security.ChannelNegotiation.WriteHelloAsync(stream, Core.Util.BuildVersion.Current,
+                cancellationToken).ConfigureAwait(false);
+            var clientVersion = await Core.Security.ChannelNegotiation
+                .ReadHelloAsync(stream, cancellationToken).ConfigureAwait(false);
+
+            if (Core.Security.ChannelNegotiation.RequiresSecureChannel(Core.Util.BuildVersion.Current))
             {
-                ssl = new SslStream(stream, leaveInnerStreamOpen: false);
+                using var channelTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                channelTimeout.CancelAfter(TimeSpan.FromSeconds(20));
+
+                var channel = await Core.Security.SecureChannelSession.HandshakeAsync(
+                    stream, isServer: true, cancellationToken: channelTimeout.Token).ConfigureAwait(false);
+                channelStream = new Core.Security.SecureChannelStream(stream, channel);
+                stream = channelStream;
+                secure = true;
+            }
+            else if (_certificate is not null)
+            {                ssl = new SslStream(stream, leaveInnerStreamOpen: false);
                 using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 handshake.CancelAfter(TimeSpan.FromSeconds(20));
 
@@ -306,7 +326,8 @@ public sealed class V2ScreenServer
             var session = new V2ScreenSession(stream, _tokens, _passwordHash, address, _settings, _frameRate, _updates,
                 _installer, Stop, _loginThrottle, cancellationToken, AllowSecureDesktop, WorkerHub);
             Log.Info($"[{address}] подключение принято " +
-                     (_certificate is null ? "(без шифрования)" : $"({ssl!.SslProtocol})"),
+                     (secure ? $"(канал {Core.Security.SecureChannelSession.CipherSuite}, клиент {clientVersion})"
+                         : _certificate is null ? "(без шифрования)" : $"({ssl!.SslProtocol})"),
                 nameof(V2ScreenServer));
 
             await using (session)
