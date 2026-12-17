@@ -14,6 +14,9 @@
             <MenuItem Header="Подключения">
                 <MenuItem Header="Добавить…" Command="{Binding AddCommand}"/>
                 <MenuItem Header="Найти в сети…" Command="{Binding FindInNetworkCommand}"/>
+        </MenuItem>
+        <MenuItem Header="Файл">
+            <MenuItem Header="Настройки…" Click="OnSettings"/>
             </MenuItem>
         </Menu>
 

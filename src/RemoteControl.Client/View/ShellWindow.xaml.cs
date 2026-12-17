@@ -29,8 +29,12 @@ public partial class ShellWindow : Window
 
     private readonly IMouseClip _mouseClip;
 
-    public ShellWindow(IMouseClip mouseClip, ShellViewModel viewModel)
+    private readonly Core.Configuration.GlobalConfig _config;
+
+    public ShellWindow(IMouseClip mouseClip, ShellViewModel viewModel,
+        Core.Configuration.GlobalConfig config)
     {
+        _config = config ?? throw new ArgumentNullException(nameof(config));
         _mouseClip = mouseClip ?? throw new ArgumentNullException(nameof(mouseClip));
         ArgumentNullException.ThrowIfNull(viewModel);
         InitializeComponent();
@@ -159,6 +163,13 @@ public partial class ShellWindow : Window
 
     private void OnConnectionDoubleClick(object sender, MouseButtonEventArgs e)
         => _ = _viewModel.ConnectAsync();
+
+    /// <summary>Файл → Настройки: общие настройки приложения.</summary>
+    private void OnSettings(object sender, RoutedEventArgs e)
+    {
+        var window = new SettingsWindow(_config) { Owner = this };
+        window.ShowDialog();
+    }
 
     private void OnContextConnect(object sender, RoutedEventArgs e)
     {

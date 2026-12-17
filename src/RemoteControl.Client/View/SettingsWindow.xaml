@@ -1,0 +1,33 @@
+<Window x:Class="RemoteControl.Client.View.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Настройки" SizeToContent="Height" Width="420"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{StaticResource WindowBrush}">
+
+    <StackPanel Style="{StaticResource DialogRoot}">
+        <TextBlock Text="Интервал проверки живучести, с" Style="{StaticResource FieldLabel}"/>
+        <TextBox Text="{Binding PingIntervalSeconds, UpdateSourceTrigger=PropertyChanged}"
+                 Style="{StaticResource FieldBox}"/>
+
+        <TextBlock Text="Качество картинки по умолчанию (10…95)" Style="{StaticResource FieldLabel}"/>
+        <TextBox Text="{Binding DefaultQualityValue, UpdateSourceTrigger=PropertyChanged}"
+                 Style="{StaticResource FieldBox}"/>
+
+        <TextBlock Text="Частота кадров по умолчанию (1…60)" Style="{StaticResource FieldLabel}"/>
+        <TextBox Text="{Binding DefaultFpsValue, UpdateSourceTrigger=PropertyChanged}"
+                 Style="{StaticResource FieldBox}"/>
+
+        <CheckBox Content="Разрешать управление в новых сеансах"
+                  IsChecked="{Binding AllowControl}"
+                  Style="{StaticResource FieldBox}"/>
+
+        <TextBlock Text="{Binding Status}" Style="{StaticResource FieldLabel}"/>
+
+        <StackPanel Style="{StaticResource DialogButtons}">
+            <Button Content="Сохранить" IsDefault="True" Click="OnSave" Style="{StaticResource DialogButton}"/>
+            <Button Content="Отмена" IsCancel="True" Style="{StaticResource DialogButton}"/>
+        </StackPanel>
+    </StackPanel>
+</Window>
