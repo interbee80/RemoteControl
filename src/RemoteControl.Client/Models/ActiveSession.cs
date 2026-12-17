@@ -91,8 +91,15 @@ public sealed class ActiveSession : ObservableObject, IAsyncDisposable
     private bool _keyboardCaptured;
     private bool _isConnected;
 
-    public ActiveSession(string host, int port, string title)
+    private readonly Core.Configuration.GlobalConfig _config;
+
+    public ActiveSession(string host, int port, string title,
+        Core.Configuration.GlobalConfig? config = null)
     {
+        _config = config ?? new Core.Configuration.GlobalConfig();
+        _frameRate = _config.DefaultFpsValue;
+        _jpegQuality = _config.DefaultQualityValue;
+        _controlEnabled = _config.AllowControl;
         Host = host;
         Port = port;
         Title = title;

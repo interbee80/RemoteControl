@@ -31,9 +31,12 @@ public sealed class ShellViewModel : ObservableObject
 
     private readonly IEmbeddedUpdatePackage _updatePackage;
 
-    public ShellViewModel(IEmbeddedUpdatePackage updatePackage)
+    private readonly Core.Configuration.GlobalConfig _config;
+
+    public ShellViewModel(IEmbeddedUpdatePackage updatePackage, Core.Configuration.GlobalConfig config)
     {
         _updatePackage = updatePackage ?? throw new ArgumentNullException(nameof(updatePackage));
+        _config = config ?? throw new ArgumentNullException(nameof(config));
         // Сначала команды, потом выделение: сеттер выделения пересчитывает доступность команд.
         ConnectCommand = new RelayCommand(_ => _ = ConnectAsync(), _ => CanConnect);
         AddCommand = new RelayCommand(_ => AddConnection());
@@ -164,7 +167,7 @@ public sealed class ShellViewModel : ObservableObject
         UpdateCommands();
         Status = $"Подключение к {target.Address} ({login.LoginType.Describe()})…";
 
-        var session = new ActiveSession(target.Host, target.Port, NextTitle(target.Caption))
+        var session = new ActiveSession(target.Host, target.Port, NextTitle(target.Caption), _config)
         {
             // Подключение передаём в сеанс: в него пишется версия сервера, полученная при пинге.
             Source = target,

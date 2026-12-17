@@ -33,8 +33,11 @@ public sealed class V2ViewSession : IAsyncDisposable
     private readonly CommandProtocol _video;
     private readonly CancellationTokenSource _cts = new();
 
-    private V2ViewSession(CommandProtocol control, CommandProtocol video)
-    {
+    /// <summary>Интервал проверки живучести из общих настроек.</summary>
+    private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(
+        Core.Configuration.GlobalConfigStore.Load(Core.Util.RcPaths.ClientRoot).PingIntervalSeconds);
+
+    private V2ViewSession(CommandProtocol control, CommandProtocol video)    {
         _control = control;
         _video = video;
         _video.Recv += OnVideoCommand;
@@ -231,7 +234,7 @@ public sealed class V2ViewSession : IAsyncDisposable
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(10), _cts.Token).ConfigureAwait(false);
+                await Task.Delay(PingInterval, _cts.Token).ConfigureAwait(false);
                 await _control.Send(new PingCommand(), _cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
