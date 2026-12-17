@@ -60,6 +60,7 @@ public static class SelfTest
             ("Pong: версия доходит до клиента по живому каналу", TestPingPongCarriesVersion),
             ("Защищённый канал: обмен ключами, AES-128-GCM, отказ подмене", TestSecureChannel),
             ("Канал: шифрование только с версии сервера 3.0.0", TestChannelNegotiation),
+            ("Общие настройки: умолчания, файл и пределы", TestGlobalConfig),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
             ("Вход: пароль сервера, файл-ключ, учётная запись ПК", TestAuth),
@@ -1218,6 +1219,59 @@ public static class SelfTest
         finally
         {
             listener.Stop();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Общие настройки: умолчания, круговой путь через файл и приведение значений к пределам.
+    /// </summary>
+    private static bool TestGlobalConfig()
+    {
+        var defaults = new Core.Configuration.GlobalConfig();
+        Assert(defaults.PingIntervalSeconds == Core.Configuration.GlobalConfig.DefaultPingIntervalSeconds,
+            "интервал пинга по умолчанию не тот");
+        Assert(defaults.DefaultQualityValue is >= 10 and <= 95, "качество по умолчанию вне пределов");
+        Assert(defaults.DefaultFpsValue is >= 1 and <= 60, "частота кадров по умолчанию вне пределов");
+
+        // Круговой путь: записали — прочитали — значения те же.
+        var directory = Path.Combine(Path.GetTempPath(), "rc-config-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var custom = new Core.Configuration.GlobalConfig
+            {
+                PingIntervalSeconds = 25,
+                DefaultQualityValue = 55,
+                DefaultFpsValue = 24,
+                AllowControl = false,
+            };
+            Core.Configuration.GlobalConfigStore.Save(directory, custom);
+
+            var loaded = Core.Configuration.GlobalConfigStore.Load(directory);
+            Assert(loaded.PingIntervalSeconds == 25, $"интервал пинга не сохранился: {loaded.PingIntervalSeconds}");
+            Assert(loaded.DefaultQualityValue == 55, $"качество не сохранилось: {loaded.DefaultQualityValue}");
+            Assert(loaded.DefaultFpsValue == 24, $"частота кадров не сохранилась: {loaded.DefaultFpsValue}");
+            Assert(!loaded.AllowControl, "запрет управления не сохранился");
+
+            // Испорченные числа приводятся к пределам и об этом сообщается.
+            var broken = new Core.Configuration.GlobalConfig
+            {
+                PingIntervalSeconds = 0,
+                DefaultQualityValue = 900,
+                DefaultFpsValue = 500,
+            };
+            var changes = broken.Normalize();
+            Assert(changes.Count == 3, $"исправлений ожидалось три, получено {changes.Count}");
+            Assert(broken.PingIntervalSeconds == 1 && broken.DefaultQualityValue == 95 && broken.DefaultFpsValue == 60,
+                "значения приведены не к тем пределам");
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
         }
 
         return true;

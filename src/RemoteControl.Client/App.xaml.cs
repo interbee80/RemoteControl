@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using RemoteControl.Core.Configuration;
 using RemoteControl.Client.Extension;
 using RemoteControl.Client.Interactive;
 using RemoteControl.Client.Services;
@@ -144,6 +145,10 @@ public partial class App : Application
     private static ServiceProvider BuildServices()
     {
         var services = new ServiceCollection();
+
+        // Общие настройки: читаются один раз и раздаются всем, кто их использует.
+        var config = Core.Configuration.GlobalConfigStore.Load(RcPaths.ClientRoot);
+        services.AddSingleton(config);
 
         services.AddSingleton<IMouseClip, MouseClip>();
         services.AddSingleton<IEmbeddedUpdatePackage, EmbeddedUpdatePackage>();
