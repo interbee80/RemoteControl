@@ -223,7 +223,7 @@ public sealed class V2ScreenServer
         _listener = new TcpListener(_address, _port);
         _listener.Start(32);
         Log.Info($"Слушаю {_address}:{_port} (TLS: " +
-                 (_certificate is null ? "канал без шифрования" : "TLS") + ")", nameof(V2ScreenServer));
+                 string.Empty + "канал " + Core.Security.SecureChannelSession.CipherSuite + ")", nameof(V2ScreenServer));
 
         try
         {
@@ -296,33 +296,16 @@ public sealed class V2ScreenServer
             var clientVersion = await Core.Security.ChannelNegotiation
                 .ReadHelloAsync(stream, cancellationToken).ConfigureAwait(false);
 
-            if (Core.Security.ChannelNegotiation.RequiresSecureChannel(Core.Util.BuildVersion.Current))
-            {
-                using var channelTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                channelTimeout.CancelAfter(TimeSpan.FromSeconds(20));
+            // Канал шифруется всегда: ярлык версий остаётся только для журнала и для проверки, что
+            // собеседник — наша программа. Ветки «старый канал» больше нет.
+            using var channelTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            channelTimeout.CancelAfter(TimeSpan.FromSeconds(20));
 
-                var channel = await Core.Security.SecureChannelSession.HandshakeAsync(
-                    stream, isServer: true, cancellationToken: channelTimeout.Token).ConfigureAwait(false);
-                channelStream = new Core.Security.SecureChannelStream(stream, channel);
-                stream = channelStream;
-                secure = true;
-            }
-            else if (_certificate is not null)
-            {                ssl = new SslStream(stream, leaveInnerStreamOpen: false);
-                using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                handshake.CancelAfter(TimeSpan.FromSeconds(20));
-
-                await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
-                {
-                    ServerCertificate = _certificate,
-                    ClientCertificateRequired = false,
-                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-                }, handshake.Token).ConfigureAwait(false);
-
-                stream = ssl;
-            }
-
+            var channel = await Core.Security.SecureChannelSession.HandshakeAsync(
+                stream, isServer: true, cancellationToken: channelTimeout.Token).ConfigureAwait(false);
+            channelStream = new Core.Security.SecureChannelStream(stream, channel);
+            stream = channelStream;
+            secure = true;
             var session = new V2ScreenSession(stream, _tokens, _passwordHash, address, _settings, _frameRate, _updates,
                 _installer, Stop, _loginThrottle, cancellationToken, AllowSecureDesktop, WorkerHub);
             Log.Info($"[{address}] подключение принято " +

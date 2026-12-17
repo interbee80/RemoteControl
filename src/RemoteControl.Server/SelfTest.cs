@@ -59,7 +59,6 @@ public static class SelfTest
             ("Pong: ответ на пинг несёт версию сервера", TestPongCarriesVersion),
             ("Pong: версия доходит до клиента по живому каналу", TestPingPongCarriesVersion),
             ("Защищённый канал: обмен ключами, AES-128-GCM, отказ подмене", TestSecureChannel),
-            ("Канал: шифрование только с версии сервера 3.0.0", TestChannelNegotiation),
             ("Общие настройки: умолчания, файл и пределы", TestGlobalConfig),
             ("Средства защиты: обнаружение и инструкция по исключениям", TestAntivirus),
             ("Сеансы Windows и рабочие столы", TestSessions),
@@ -3769,15 +3768,12 @@ public static class SelfTest
             await Core.Security.ChannelNegotiation.WriteHelloAsync(secure.GetStream(),
                 Core.Util.BuildVersion.Current, cancellationToken);
 
-            if (Core.Security.ChannelNegotiation.RequiresSecureChannel(serverVersion))
-            {
                 var channel = await Core.Security.SecureChannelSession.HandshakeAsync(
                     secure.GetStream(), isServer: false, cancellationToken: cancellationToken);
                 var channelStream = new Core.Security.SecureChannelStream(secure.GetStream(), channel);
                 var channelProtocol = new ClientCommandProtocol();
                 await channelProtocol.Init(channelStream, cancellationToken);
                 return channelProtocol;
-            }
 
             var ssl = new System.Net.Security.SslStream(secure.GetStream(), leaveInnerStreamOpen: false,
                 (_, _, _, _) => true);

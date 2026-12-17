@@ -416,54 +416,23 @@ public sealed class V2ViewSession : IAsyncDisposable
             await Core.Security.ChannelNegotiation.WriteHelloAsync(secure.GetStream(),
                 Core.Util.BuildVersion.Current, cancellationToken).ConfigureAwait(false);
 
-            if (Core.Security.ChannelNegotiation.RequiresSecureChannel(serverVersion))
-            {
-                var channel = await Core.Security.SecureChannelSession.HandshakeAsync(
-                    secure.GetStream(), isServer: false, cancellationToken: cancellationToken)
-                    .ConfigureAwait(false);
-                var channelStream = new Core.Security.SecureChannelStream(secure.GetStream(), channel);
-                var channelProtocol = new ClientCommandProtocol();
-                await channelProtocol.Init(channelStream, cancellationToken).ConfigureAwait(false);
-                Log.Info($"Режим просмотра: канал {Core.Security.SecureChannelSession.CipherSuite} " +
-                         $"(сервер {serverVersion}, отпечаток {channel.Fingerprint})", nameof(V2ViewSession));
-                return channelProtocol;
-            }
-
-            var ssl = new SslStream(secure.GetStream(), leaveInnerStreamOpen: false,
-                (_, _, _, _) => true); // сертификат не проверяем: вход проверяется паролем сервера
-            await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-            {
-                TargetHost = host,
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-            }, cancellationToken).ConfigureAwait(false);
-
-            var secureProtocol = new ClientCommandProtocol();
-            await secureProtocol.Init(ssl, cancellationToken).ConfigureAwait(false);
-            Log.Info("Режим просмотра: канал TLS", nameof(V2ViewSession));
-            return secureProtocol;
+            // Канал шифруется всегда: сервер уже прислал ярлык, отвечаем своим и поднимаем ключи.
+            var channel = await Core.Security.SecureChannelSession.HandshakeAsync(
+                secure.GetStream(), isServer: false, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            var channelStream = new Core.Security.SecureChannelStream(secure.GetStream(), channel);
+            var channelProtocol = new ClientCommandProtocol();
+            await channelProtocol.Init(channelStream, cancellationToken).ConfigureAwait(false);
+            Log.Info($"Режим просмотра: канал {Core.Security.SecureChannelSession.CipherSuite} " +
+                     $"(сервер {serverVersion}, отпечаток {channel.Fingerprint})", nameof(V2ViewSession));
+            return channelProtocol;
         }
-        catch (Exception ex) when (ex is AuthenticationException or IOException or CryptographicException)
+        catch (Exception ex)
         {
             secure.Dispose();
-            var problem = TlsError(ex);
-            reportTlsProblem?.Invoke(problem);
-            Log.Warn($"Режим просмотра: TLS не поднялся ({problem}), подключаюсь без шифрования",
-                nameof(V2ViewSession));
-
-            var plain = new TcpClient { NoDelay = true };
-            await plain.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
-            plain.ReceiveBufferSize = 512 * 1024;
-            plain.SendBufferSize = 512 * 1024;
-
-            var plainVersion = await Core.Security.ChannelNegotiation
-                .ReadHelloAsync(plain.GetStream(), cancellationToken).ConfigureAwait(false);
-            await Core.Security.ChannelNegotiation.WriteHelloAsync(plain.GetStream(),
-                Core.Util.BuildVersion.Current, cancellationToken).ConfigureAwait(false);
-
-            var protocol = new ClientCommandProtocol();
-            await protocol.Init(plain.GetStream(), cancellationToken).ConfigureAwait(false);
-            return protocol;
+            // Запасного открытого канала больше нет: без защищённого соединения работать нельзя, и
+            // тихо уходить на незашифрованный канал было бы хуже, чем честно сказать о проблеме.
+            throw new IOException($"Защищённый канал не установлен: {ex.Message}", ex);
         }
     }
 
