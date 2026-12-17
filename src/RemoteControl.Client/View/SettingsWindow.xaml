@@ -20,8 +20,7 @@
                  Style="{StaticResource FieldBox}"/>
 
         <CheckBox Content="Разрешать управление в новых сеансах"
-                  IsChecked="{Binding AllowControl}"
-                  Style="{StaticResource FieldBox}"/>
+                  IsChecked="{Binding AllowControl}"/>
 
         <TextBlock Text="{Binding Status}" Style="{StaticResource FieldLabel}"/>
 
